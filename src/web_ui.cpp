@@ -1,0 +1,2286 @@
+/*
+web_ui.cpp - Fantxtic
+Web dashboard, REST API, room manager, MQTT/Alexa config, and web OTA.
+https://www.youtube.com/@rubin-tech
+2026 Jordan Rubin.
+*/
+#include "web_ui.h"
+#include "app_state.h"
+#include "config.h"
+#include "logo_asset.h"
+#include "mqtt_bridge.h"
+#include <WiFi.h>
+#include <Preferences.h>
+#include <ArduinoJson.h>
+#include <Update.h>
+#include <esp_ota_ops.h>
+#include <cctype>
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+namespace {
+
+const char* captureStateStr(int s) {
+  switch (s) {
+    case 1: return "capturing";
+    case 2: return "complete";
+    case 3: return "overflow";
+    default: return "idle";
+  }
+}
+
+bool validName(const char* n) {
+  size_t l = strlen(n);
+  if (l == 0 || l > SIG_MAX_NAME) return false;
+  for (size_t i = 0; i < l; i++) {
+    char c = n[i];
+    if (!isalnum((unsigned char)c) && c != '_' && c != '-' && c != ' ')
+      return false;
+  }
+  return true;
+}
+
+bool hexToBytes(const char* hex, uint8_t* out, size_t maxLen, size_t& outLen) {
+  size_t hl = strlen(hex);
+  if (hl == 0 || hl % 2 != 0) return false;
+  outLen = hl / 2;
+  if (outLen > maxLen) return false;
+  for (size_t i = 0; i < outLen; i++) {
+    if (!isxdigit((unsigned char)hex[2 * i]) ||
+        !isxdigit((unsigned char)hex[2 * i + 1]))
+      return false;
+    int v;
+    sscanf(hex + 2 * i, "%2x", &v);
+    out[i] = (uint8_t)v;
+  }
+  return true;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// Root dashboard
+// ---------------------------------------------------------------------------
+void WebUi::handleRoot(AsyncWebServerRequest* req) {
+  static const char PAGE[] PROGMEM = R"rawliteral(<!DOCTYPE html><html><head><title>Fantxtic</title><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" type="image/webp" href="/logo.webp?v=2">
+<style>
+body{font-family:system-ui,sans-serif;background:#111418;color:#e6e6e6;margin:0;padding:16px;max-width:720px;margin:0 auto}
+.hdr{display:flex;align-items:center;gap:14px;margin-bottom:14px}
+.hdr img{width:68px;height:68px;border-radius:14px;border:1px solid #2a313c;flex-shrink:0;box-shadow:0 2px 10px rgba(0,0,0,.35)}
+.hdr-txt{min-width:0;flex:1}
+h1{font-size:1.45em;margin:0 0 4px}
+.sub{color:#8a93a0;font-size:.85em;margin-bottom:16px;line-height:1.5}
+.hdr .sub{margin-bottom:0}
+.card{background:#1b2027;border:1px solid #2a313c;border-radius:10px;padding:14px 16px;margin-bottom:14px}
+.card h2{font-size:.95em;margin:0 0 10px;color:#9fb3c8;text-transform:uppercase;letter-spacing:.06em}
+button{background:#2563eb;color:#fff;border:none;border-radius:6px;padding:8px 14px;cursor:pointer;font-size:.9em}
+button:hover{background:#1d4ed8}
+button.gray{background:#374151}button.gray:hover{background:#4b5563}
+button.red{background:#b91c1c}button.red:hover{background:#991b1b}
+button.green{background:#15803d}button.green:hover{background:#166534}
+input,select{background:#0f1319;border:1px solid #2a313c;color:#e6e6e6;border-radius:6px;padding:7px 9px;font-size:.9em}
+.tab{background:#0f1319;border:1px solid #2a313c;color:#9fb3c8;border-radius:999px;padding:4px 12px;font-size:.82em;cursor:pointer}
+.tab.active{background:#2563eb;border-color:#2563eb;color:#fff}
+.nav{display:flex;gap:8px;margin-bottom:14px;border-bottom:1px solid #2a313c;padding-bottom:10px}
+.nav-btn{background:#1b2027;border:1px solid #2a313c;color:#9fb3c8;border-radius:8px;padding:8px 18px;font-size:.92em;font-weight:600;cursor:pointer}
+.nav-btn:hover{background:#242b35;color:#e6e6e6}
+.nav-btn.active{background:#2563eb;border-color:#2563eb;color:#fff}
+.room-hdr td{background:#141920;color:#9fb3c8;font-weight:700;font-size:.82em;text-transform:uppercase;letter-spacing:.05em;padding:6px 8px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+table{width:100%;border-collapse:collapse;font-size:.9em}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #2a313c}
+.state{font-weight:700}
+.state.capturing{color:#f59e0b}.state.complete{color:#22c55e}.state.overflow{color:#ef4444}.state.idle{color:#8a93a0}
+#log{font-size:.8em;color:#8a93a0;min-height:1.2em}
+.ftr{margin-top:18px;padding-top:12px;border-top:1px solid #2a313c;text-align:center;font-size:.8em;color:#64748b}
+.ftr a{color:#9fb3c8;text-decoration:none}.ftr a:hover{text-decoration:underline;color:#e6e6e6}
+.modal-bg{display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:100;align-items:center;justify-content:center;padding:16px}
+.modal-bg.open{display:flex}
+.modal{background:#1b2027;border:1px solid #2a313c;border-radius:12px;max-width:600px;width:100%;padding:16px 18px;box-shadow:0 12px 40px rgba(0,0,0,.6)}
+.modal-hdr{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.modal-hdr h3{margin:0;font-size:1.05em;color:#e6e6e6}
+.ico-btn{background:transparent;border:none;color:#64748b;padding:2px 5px;font-size:.85em;border-radius:4px;cursor:pointer;vertical-align:middle}
+.ico-btn:hover{background:#242b35;color:#e6e6e6}
+.hex-box{font-family:monospace;font-size:.82em;color:#9fb3c8;background:#0f1319;border:1px solid #2a313c;border-radius:6px;padding:10px;word-break:break-all;line-height:1.55;max-height:220px;overflow:auto}
+.badge{display:inline-block;background:#0f1319;border:1px solid #2a313c;border-radius:999px;padding:2px 10px;font-size:.8em;color:#9fb3c8}
+details summary{cursor:pointer;color:#9fb3c8;font-size:.9em}
+label{font-size:.9em;color:#c3cad4}
+</style></head><body>
+<div class="hdr">
+ <img src="/logo.webp?v=2" alt="Fantxtic logo">
+ <div class="hdr-txt">
+  <div class="sub" id="sub">loading…</div>
+ </div>
+</div>
+
+<div class="nav">
+ <button class="nav-btn active" id="navCap" onclick="showTab('capture')">Device Capture</button>
+ <button class="nav-btn" id="navCfg" onclick="showTab('config')">Config</button>
+</div>
+
+<div id="tabCapture">
+<div class="card"><h2>Capture</h2>
+ <div class="row">
+  <span class="state idle" id="capState">idle</span>
+  <span class="badge" id="capBytes">0 bytes</span>
+  <span class="badge" id="capDiag" title="RX FIFO overflow flushes / peak RSSI seen during capture"></span>
+  <button id="btnCap" onclick="toggleCapture()">Start</button>
+  <button class="gray" onclick="cancelCapture()">Cancel</button>
+ </div>
+ <div class="row" id="saveRow" style="display:none;margin-top:10px">
+  <select id="capRoom" onchange="onRoomSelect(this)" title="Room"></select>
+  <input id="capName" placeholder="signal name" maxlength="16">
+  <button class="green" onclick="saveCapture()">Save signal</button>
+  <span class="badge" id="capVerify"></span>
+ </div>
+ <div id="capHex" style="display:none;margin-top:8px;font-family:monospace;font-size:.8em;color:#9fb3c8;background:#0f1319;border:1px solid #2a313c;border-radius:6px;padding:8px;word-break:break-all;line-height:1.5"></div>
+</div>
+
+<div class="card"><h2>Signals</h2>
+ <div class="row" id="roomTabs" style="margin-bottom:10px"></div>
+ <table><thead><tr><th>Name</th><th>Bytes</th><th>Repeats</th><th></th></tr></thead>
+ <tbody id="sigRows"></tbody></table>
+ <details style="margin-top:10px"><summary>Import raw signal (hex)</summary>
+  <div class="row" style="margin-top:8px">
+   <select id="impRoom" onchange="onRoomSelect(this)" title="Room"></select>
+   <input id="impName" placeholder="name" maxlength="16">
+   <input id="impHex" placeholder="A1B2C3…" style="flex:1;min-width:140px">
+   <input id="impRep" type="number" value="1" min="1" max="50" style="width:64px">
+   <button onclick="importSignal()">Import</button>
+  </div>
+ </details>
+</div>
+</div>
+
+<div id="tabConfig" style="display:none">
+<div class="card"><h2>Auto-detect (Modulation + Rate)</h2>
+ <div class="sub">Cycles through <b>OOK, 2-FSK, and GFSK</b> across 7 baud rates (1.2–38.4 kBaud) while scoring bit balance, pulse widths, and repeating-frame correlation to detect when real data is flowing. Press <b>Auto-detect All</b>, then <b>hold or press a remote button repeatedly</b> (~2×/sec, close range).</div>
+ <div class="row">
+  <button class="green" id="btnScanAll" onclick="startScan('all')">Auto-detect All (Mod + Rate)</button>
+  <button id="btnScanCur" onclick="startScan('current')">Scan current mod</button>
+  <button class="gray" id="btnScanStop" onclick="cancelScan()" style="display:none">Stop</button>
+  <label style="font-size:.85em"><input type="checkbox" id="scanAutoApply" checked> Auto-apply if locked</label>
+ </div>
+ <div id="scanBanner" style="margin-top:8px;font-size:.88em"></div>
+ <table id="scanTable" style="display:none;margin-top:10px"><thead><tr><th>Mod</th><th>Rate</th><th>Score</th><th>Verdict</th><th>Bytes</th><th>Peak/Base</th><th>Hex</th><th></th></tr></thead>
+ <tbody id="scanRows"></tbody></table>
+</div>
+
+<div class="card"><h2>RF settings</h2>
+ <div class="row">
+  <label>Freq <input id="freq" type="number" step="0.01" style="width:110px"> MHz</label>
+  <label>Rate <input id="drate" type="number" step="0.0001" style="width:110px"> kBaud</label>
+  <button onclick="saveSettings()">Save</button>
+ </div>
+ <div class="row" style="margin-top:8px">
+  <label>Modulation
+   <select id="modSel" style="width:110px">
+    <option value="ook">OOK/ASK</option>
+    <option value="2fsk">2-FSK</option>
+    <option value="gfsk">GFSK</option>
+   </select>
+  </label>
+  <label>Dev <input id="modDev" type="number" step="1" value="25" style="width:80px"> kHz</label>
+  <button onclick="setModulation()">Apply</button>
+ </div>
+ <div class="sub">If capture/rate-scan returns <b>0 bytes or all-FF garbage</b> but RSSI jumps when you press the remote, the remote is almost certainly <b>FSK</b> — an FSK signal read in OOK mode looks like a constant carrier. Switch to <b>2-FSK</b> (or GFSK), keep dev ≈ 25 kHz, and re-run the rate scan.</div>
+</div>
+
+<div class="card"><h2>RF Sweep</h2>
+ <div class="sub">First run <b>Test radio</b> to confirm the CC1101 is alive. Then find the remote's real frequency: press a sweep button, then press remote buttons repeatedly. The peak shows on the TFT (yellow bar) and the radio tunes itself there.</div>
+ <div class="row">
+  <button class="gray" onclick="testRadio()">Test radio</button>
+  <button onclick="sweep(300,320,0.25)">304 band (300–320)</button>
+  <button onclick="sweep(425,445,0.25)">433 band (425–445)</button>
+  <button onclick="sweep(300,348,0.5)">300–348 wide</button>
+  <button onclick="sweep(387,464,0.5)">387–464 wide</button>
+ </div>
+ <div class="row" style="margin-top:8px">
+  <button class="green" onclick="sweepCont(300,464,0.5)">▶ Continuous ALL bands</button>
+  <button class="green" onclick="sweepCont(300,320,0.25)">▶ Cont 300–320</button>
+  <button class="green" onclick="sweepCont(387,464,0.5)">▶ Cont 387–464</button>
+  <button class="gray" onclick="sweepContStop()">■ Stop</button>
+ </div>
+ <div class="sub">Continuous mode repeats the sweep ~once per second and refreshes the TFT peak live — hold a remote button down and watch the yellow peak settle on the real frequency. <b>ALL bands</b> alternates passes over 300–348.5 and 387–464 MHz (the CC1101 cannot tune 348.5–387). Auto-stops after 2 minutes.</div>
+ <div class="row" style="margin-top:8px">
+  <label>Start <input id="swStart" type="number" step="0.25" value="300" style="width:90px"> MHz</label>
+  <label>End <input id="swEnd" type="number" step="0.25" value="320" style="width:90px"> MHz</label>
+  <label>Step <input id="swStep" type="number" step="0.05" value="0.25" style="width:80px"> MHz</label>
+  <button class="gray" onclick="sweepCustom()">Custom sweep</button>
+ </div>
+</div>
+
+<div class="card"><h2>Alexa (Direct Local Discovery)</h2>
+ <div class="sub">Emulates a local Philips Hue bridge on your LAN — no cloud, skill, or Home Assistant needed. Say <b>“Alexa, discover devices”</b> on any Echo on the same Wi-Fi. For fans, brightness maps to speed (1–33% Low, 34–66% Med, 67–100% High).</div>
+ <div class="row">
+  <label><input type="checkbox" id="alxEn" onchange="saveAlexa()"> Enable local Alexa</label>
+  <span class="badge" id="alxState">loading…</span>
+ </div>
+ <div id="alxDevs" class="sub" style="margin-top:8px;margin-bottom:0"></div>
+</div>
+
+<div class="card"><h2>MQTT (Home Assistant &amp; Alexa)</h2>
+ <div class="sub">Auto-discovers a <b>Fan</b> (3-speed) and <b>Light</b> per room plus every saved signal as a <b>Button</b> in Home Assistant (which exposes them straight to Alexa).</div>
+ <div class="row">
+  <label><input type="checkbox" id="mqEn"> Enable MQTT</label>
+  <span class="badge" id="mqState">disabled</span>
+ </div>
+ <div class="row" style="margin-top:8px">
+  <label>Broker <input id="mqHost" placeholder="192.168.x.x" style="width:150px"></label>
+  <label>Port <input id="mqPort" type="number" value="1883" style="width:74px"></label>
+ </div>
+ <div class="row" style="margin-top:8px">
+  <label>User <input id="mqUser" placeholder="(optional)" style="width:130px"></label>
+  <label>Pass <input id="mqPass" type="password" placeholder="(unchanged)" style="width:130px"></label>
+ </div>
+ <div class="row" style="margin-top:8px">
+  <label>Base topic <input id="mqBase" value="fantxtic" style="width:110px"></label>
+  <label>HA prefix <input id="mqHa" value="homeassistant" style="width:130px"></label>
+ </div>
+ <div class="row" style="margin-top:10px">
+  <button class="green" onclick="saveMqtt()">Save &amp; Connect</button>
+  <button class="gray" onclick="republishMqtt()">Republish Discovery</button>
+ </div>
+</div>
+
+<div class="card"><h2>Hardware Pins (CC1101 &amp; Display)</h2>
+ <div class="sub">Remap the CC1101 SPI GPIOs for any ESP32 board (no recompile needed). Saving reboots the board cleanly; flash pins (6–11) and invalid outputs (34–39) are blocked automatically.</div>
+ <div class="row">
+  <label>SCK <input id="pinSck" type="number" min="0" max="39" style="width:62px"></label>
+  <label>MISO <input id="pinMiso" type="number" min="0" max="39" style="width:62px"></label>
+  <label>MOSI <input id="pinMosi" type="number" min="0" max="39" style="width:62px"></label>
+  <label>CSN <input id="pinCsn" type="number" min="0" max="39" style="width:62px"></label>
+  <label>GDO0 <input id="pinGdo0" type="number" min="-1" max="39" style="width:62px" title="-1 = unused"></label>
+ </div>
+ <div class="row" style="margin-top:8px">
+  <label><input type="checkbox" id="pinTft" checked> Enable T-Display TFT (auto-disabled if pins overlap 18/19/5/16/23/4/14)</label>
+ </div>
+ <div class="row" style="margin-top:10px">
+  <button class="green" onclick="savePins()">Save Pins &amp; Reboot</button>
+  <button class="gray" onclick="pinPreset(25,26,27,32,33,true)">T-Display Default</button>
+  <button class="gray" onclick="pinPreset(18,19,23,5,4,false)">ESP32 Std VSPI (Headless)</button>
+ </div>
+ <div class="sub" style="margin-top:8px;margin-bottom:0"><b>Tip:</b> Set <code>GDO0</code> to <code>-1</code> if unwired. Send <code>resetpins</code> over USB Serial (115200) anytime to restore defaults.</div>
+</div>
+
+<div class="card"><h2>Web Password (Basic Auth)</h2>
+ <div class="sub">Protect the dashboard and API with your browser's built-in password prompt (auto-filled by Keychain / password managers). Local Alexa &amp; MQTT keep working unaffected.</div>
+ <div class="row">
+  <span class="badge" id="authState">disabled</span>
+ </div>
+ <div class="row" style="margin-top:8px">
+  <label>User <input id="authUser" value="admin" maxlength="23" style="width:110px"></label>
+  <label>Password <input id="authPass" type="password" placeholder="new password" maxlength="47" style="width:150px"></label>
+  <label>Confirm <input id="authPass2" type="password" placeholder="confirm" maxlength="47" style="width:150px"></label>
+ </div>
+ <div class="row" style="margin-top:10px">
+  <button class="green" onclick="saveAuth(false)">Set Password</button>
+  <button class="gray" onclick="saveAuth(true)">Disable Password</button>
+ </div>
+ <div class="sub" style="margin-top:8px;margin-bottom:0"><b>Lost password?</b> Hold the ESP32 <b>BOOT</b> button (<code>GPIO0</code>) for <b>10 seconds</b>, or send <code>resetpass</code> over USB Serial (115200 baud) — clears only the web password and keeps all Wi-Fi &amp; saved signals intact.</div>
+</div>
+
+<div class="card"><h2>Firmware Update (OTA)</h2>
+ <div class="sub" id="otaInfo">Select a compiled <code>firmware.bin</code> to update over Wi-Fi (no USB required).</div>
+ <div class="row">
+  <input type="file" id="otaFile" accept=".bin,application/octet-stream">
+  <button class="green" id="btnOta" onclick="uploadOta()">Upload &amp; Flash</button>
+  <span class="badge" id="otaProg"></span>
+ </div>
+ <div id="otaBarWrap" style="display:none;margin-top:8px;background:#0f1319;border:1px solid #2a313c;border-radius:6px;height:10px;overflow:hidden">
+  <div id="otaBar" style="height:100%;width:0%;background:#22c55e;transition:width .15s"></div>
+ </div>
+</div>
+</div>
+
+<div id="log"></div>
+<footer class="ftr"><a href="https://www.youtube.com/@rubin-tech" target="_blank" rel="noopener">Rubintech 2026</a></footer>
+
+<div class="modal-bg" id="sigModal" onclick="if(event.target===this)closeInspect()">
+ <div class="modal">
+  <div class="modal-hdr">
+   <h3 id="insTitle">Inspect signal</h3>
+   <button class="gray" style="padding:4px 10px" onclick="closeInspect()">&times;</button>
+  </div>
+  <div class="row" style="margin-bottom:10px">
+   <select id="insRoom" title="Room" style="max-width:140px"></select>
+   <input id="insName" maxlength="16" placeholder="signal name" style="flex:1;min-width:120px" onkeydown="if(event.key==='Enter')saveInspectRename()">
+   <button class="green" onclick="saveInspectRename()">Rename</button>
+  </div>
+  <div class="row" style="margin-bottom:10px">
+   <span class="badge" id="insMeta"></span>
+  </div>
+  <div id="insFrames" style="display:none;margin-bottom:10px;font-family:monospace;font-size:.82em;color:#86efac;background:#0f1319;border:1px solid #15803d;border-radius:6px;padding:8px;line-height:1.5"></div>
+  <div class="hex-box" id="insHex"></div>
+  <div class="row" style="margin-top:12px;justify-content:flex-end">
+   <button class="gray" onclick="copyInspectHex()">Copy Hex</button>
+   <button id="insSendBtn" onclick="sendInspect()">Send</button>
+   <button class="gray" onclick="closeInspect()">Close</button>
+  </div>
+ </div>
+</div>
+<script>
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function log(m){document.getElementById('log').innerText=m;}
+async function api(url,opts){const r=await fetch(url,opts);return r.json();}
+let settingsTouched=false;
+let lastLoopMs=-1;
+let allRooms=['Lab'];
+let selectedRoom='Lab';
+let activeRoomTab='All';
+let lastSignalsList=[];
+function analyzeSignalHex(hx){
+ let bits='';
+ for(let i=0;i+1<hx.length;i+=2)bits+=parseInt(hx.slice(i,i+2),16).toString(2).padStart(8,'0');
+ const frames=[];
+ let cur=0;
+ while(cur<bits.length){
+  const i=bits.indexOf('1',cur);
+  if(i<0)break;
+  let g=bits.indexOf('0000000000000000000000000000000000000000',i);
+  if(g<0)g=bits.length;
+  const fr=bits.slice(i,g).replace(/0+$/,'');
+  if(fr.length>80){
+   const pulses=[];
+   let j=0;
+   while(j<fr.length){
+    if(fr[j]==='1'){
+     let k=j;while(k<fr.length&&fr[k]==='1')k++;
+     pulses.push(k-j);j=k;
+    }
+    else{
+     j++;
+    }
+   }
+   const code=pulses.map(p=>p>=5?'1':'0').join('');
+   const hexCode='0x'+BigInt('0b'+code).toString(16).toUpperCase();
+   frames.push({bits:pulses.length,code:code,hex:hexCode});
+  }
+  cur=g+40;
+ }
+ const counts={};
+ let bestCode='',bestCount=0;
+ frames.forEach(f=>{
+  counts[f.code]=(counts[f.code]||0)+1;
+  if(counts[f.code]>bestCount){bestCount=counts[f.code];bestCode=f.code;}
+ });
+ return {frames:frames,bestCode:bestCode,bestCount:bestCount};
+}
+let lastCapQuality=null;
+function syncRoomControls(){
+ ['capRoom','impRoom'].forEach(id=>{
+  const sel=document.getElementById(id);
+  if(!sel||document.activeElement===sel)return;
+  const prev=(sel.value&&sel.value!=='__add__')?sel.value:selectedRoom;
+  sel.innerHTML='';
+  allRooms.forEach(r=>{
+   const o=document.createElement('option');o.value=r;o.textContent=r;sel.appendChild(o);
+  });
+  const add=document.createElement('option');add.value='__add__';add.textContent='+ Add room…';sel.appendChild(add);
+  sel.value=allRooms.includes(prev)?prev:allRooms[0];
+ });
+ const tabs=document.getElementById('roomTabs');
+ if(tabs){
+  tabs.innerHTML='';
+  ['All',...allRooms].forEach(r=>{
+   const b=document.createElement('button');
+   b.className='tab'+(activeRoomTab===r?' active':'');
+   b.textContent=r;
+   b.onclick=()=>{
+    activeRoomTab=r;
+    if(r!=='All'){selectedRoom=r;['capRoom','impRoom'].forEach(id=>{const s=document.getElementById(id);if(s)s.value=r;});}
+    syncRoomControls();renderSignals();
+   };
+   tabs.appendChild(b);
+  });
+  const ab=document.createElement('button');
+  ab.className='tab';ab.textContent='+ Add room';
+  ab.onclick=()=>promptAddRoom(null);
+  tabs.appendChild(ab);
+ }
+}
+async function promptAddRoom(targetSel){
+ const raw=prompt('New room name (letters, numbers, spaces, max 16):');
+ if(!raw||!raw.trim()){
+  if(targetSel)targetSel.value=selectedRoom;
+  return;
+ }
+ const r=raw.trim();
+ const res=await api('/api/v1/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({room:r})});
+ if(res.ok){
+  if(res.rooms)allRooms=res.rooms;
+  else if(!allRooms.includes(r))allRooms.push(r);
+  selectedRoom=r;
+  activeRoomTab=r;
+  syncRoomControls();
+  ['capRoom','impRoom'].forEach(id=>{const s=document.getElementById(id);if(s)s.value=r;});
+  renderSignals();
+  log('Added & selected room "'+r+'".');
+ }
+ else{
+  if(targetSel)targetSel.value=selectedRoom;
+  log('Add room failed: '+(res.error||'bad name'));
+ }
+}
+function onRoomSelect(sel){
+ if(sel.value==='__add__'){promptAddRoom(sel);return;}
+ selectedRoom=sel.value;
+ ['capRoom','impRoom'].forEach(id=>{const s=document.getElementById(id);if(s&&s!==sel)s.value=selectedRoom;});
+}
+document.addEventListener('DOMContentLoaded',()=>{
+  ['freq','drate','modSel','modDev'].forEach(id=>document.getElementById(id).addEventListener('input',()=>settingsTouched=true));
+});
+
+async function refresh(){
+ try{
+  const d=await api('/api/v1/status');
+  const w=d.wifi;
+  document.getElementById('sub').innerText=
+   (w.connected?w.ip+' ('+w.rssi+' dBm)':'Setup AP: '+w.apIp)
+   +'  |  RF: '+d.rf.freq.toFixed(2)+' MHz @ '+d.rf.drate.toFixed(4)+' kBaud ['+(d.rf.modulation===1?'2-FSK':d.rf.modulation===2?'GFSK':'OOK')+']  |  signals: '+d.signals
+   +'\nRF RSSI: '+d.rf.rssi+' dBm  (press a remote button — it should jump well above -80)'
+   +(d.rf.sweepCont?'   [CONTINUOUS SWEEP RUNNING]':'');
+  const st=d.capture.state;
+  const el=document.getElementById('capState');
+  el.innerText=st; el.className='state '+st;
+  document.getElementById('capBytes').innerText=d.capture.bytes+' bytes';
+  const hx=n=>'0x'+(+n).toString(16).padStart(2,'0');
+  document.getElementById('capDiag').innerText=(st==='capturing'||st==='complete')
+    ?('gate '+d.capture.gate+' · peak '+d.capture.peakRssi+' dBm · '+d.capture.overflows+' flush'+(d.capture.overflows===1?'':'es')
+      +' · marc '+hx(d.capture.marc)+' rxb '+d.capture.rxb
+      +' mdm '+hx(d.capture.mdmcfg2)+' pkt '+hx(d.capture.pktctrl0)
+      +(d.capture.resets>0?' · RESETS '+d.capture.resets:''))
+    :'';
+  document.getElementById('btnCap').innerText=st==='capturing'?'Capturing…':'Start';
+  document.getElementById('saveRow').style.display=st==='complete'?'flex':'none';
+  const ch=document.getElementById('capHex');
+  const cv=document.getElementById('capVerify');
+  if(st==='complete'&&d.capture.hex){
+   const qa=analyzeSignalHex(d.capture.hex);
+   lastCapQuality=qa;
+   const exactReps=qa.bestCount;
+   const reps=d.capture.repeats||0, pct=d.capture.repeatPct||0, per=d.capture.periodBits||0;
+   const verified=(exactReps>=3)||(qa.frames.length===0&&reps>=3);
+   if(verified){
+    cv.innerText='\u2713 '+(exactReps>=3?exactReps:reps)+'\u00d7 verified'
+     +(exactReps>=3?' (exact identical frames)':' ('+Math.round(per/8)+'B frame \u00b7 '+pct+'% match)');
+    cv.style.color='#22c55e'; cv.style.borderColor='#15803d';
+   }
+   else{
+    cv.innerText='\u2717 only '+(qa.frames.length?exactReps:reps)+'\u00d7 identical frame'
+     +((qa.frames.length?exactReps:reps)===1?'':'s')+' (want 3\u00d7 \u2014 re-capture)';
+    cv.style.color='#ef4444'; cv.style.borderColor='#b91c1c';
+   }
+   let html='';
+   if(qa.frames.length){
+    qa.frames.forEach((f,idx)=>{
+     const ok=(f.code===qa.bestCode&&qa.bestCount>=2);
+     html+='<div style="color:'+(ok?'#86efac':'#fca5a5')+'">Frame '+(idx+1)+' ('+f.bits+' bits): '+f.hex+' ['+f.code+']'+(ok?'':' \u26a0')+'</div>';
+    });
+    html+='<div style="margin-top:6px;color:#64748b">Raw ('+d.capture.bytes+' B): '+esc(d.capture.hex)+'</div>';
+   }
+   else if(per>=20&&reps>=2){
+    const raw=d.capture.hex.slice((d.capture.trimOffset||0)*2);
+    const bytes=[];
+    for(let i=0;i+1<raw.length;i+=2)bytes.push(parseInt(raw.slice(i,i+2),16));
+    const totalBits=bytes.length*8;
+    const getB=idx=>(bytes[idx>>3]>>(7-(idx&7)))&1;
+    const sliceHex=(bitOff,nBits)=>{
+     let s='';
+     for(let b=0;b<nBits;b+=8){
+      let v=0;
+      for(let j=0;j<8&&(b+j)<nBits;j++){if(bitOff+b+j<totalBits)v|=(getB(bitOff+b+j)<<(7-j));}
+      s+=v.toString(16).toUpperCase().padStart(2,'0');
+     }
+     return s;
+    };
+    const showN=Math.min(reps,4);
+    for(let k=0;k<showN&&(k+1)*per<=totalBits;k++){
+     let bestOff=k*per;
+     if(k>0){
+      let bestM=-1;
+      for(let dd=-2;dd<=2;dd++){
+       const off=k*per+dd;
+       if(off<0||off+per>totalBits)continue;
+       let m=0;for(let j=0;j<per;j++)if(getB(j)===getB(off+j))m++;
+       if(m>bestM){bestM=m;bestOff=off;}
+      }
+     }
+     html+='<div style="color:'+(reps>=3?'#86efac':'#fde68a')+'">Frame '+(k+1)+': '+sliceHex(bestOff,per)+'</div>';
+    }
+    html+='<div style="margin-top:6px;color:#64748b">Raw ('+d.capture.bytes+' B): '+esc(d.capture.hex)+'</div>';
+   }
+   else{
+    html='<div>Raw ('+d.capture.bytes+' B): '+esc(d.capture.hex)+'</div>';
+   }
+   ch.style.display=''; ch.innerHTML=html;
+  }
+  else{
+   ch.style.display='none'; cv.innerText=''; lastCapQuality=null;
+  }
+  if(d.last.action)log((d.last.ok?'\u2713 ':'\u2717 ')+d.last.action);
+  // Heartbeat: if the device's loop timer didn't advance since the last
+  // refresh, the firmware is wedged (frozen task) — say so loudly.
+  if(lastLoopMs>=0&&d.loopMs===lastLoopMs)log('⚠ STALE: device loop is frozen — power-cycle the board');
+  lastLoopMs=d.loopMs;
+  if(!settingsTouched){
+   document.getElementById('freq').value=d.rf.freq.toFixed(2);
+   document.getElementById('drate').value=d.rf.drate.toFixed(4);
+   document.getElementById('modSel').value=d.rf.modulation===1?'2fsk':d.rf.modulation===2?'gfsk':'ook';
+   if(d.rf.deviationKhz)document.getElementById('modDev').value=d.rf.deviationKhz.toFixed(0);
+  }
+  if(d.ota&&d.ota.slot){
+   document.getElementById('otaInfo').innerText='Running slot: '+d.ota.slot+' · built '+d.ota.built+' — upload firmware.bin to flash over Wi-Fi.';
+  }
+  if(d.mqtt){
+   const ms=document.getElementById('mqState');
+   if(!d.mqtt.enabled){ms.innerText='disabled';ms.style.color='#8a93a0';}
+   else if(d.mqtt.connected){ms.innerText='\u2713 connected';ms.style.color='#22c55e';}
+   else{ms.innerText='disconnected (rc '+d.mqtt.state+')';ms.style.color='#f59e0b';}
+  }
+  if(st==='complete'&&!document.getElementById('capName').value)
+   document.getElementById('capName').value='signal'+(d.signals+1);
+ }catch(e){}
+}
+let editingSigKey=null;
+function renderSignals(){
+ const tb=document.getElementById('sigRows');
+ if(!tb||editingSigKey||tb.contains(document.activeElement))return;
+ tb.innerHTML='';
+ const list=activeRoomTab==='All'?lastSignalsList:lastSignalsList.filter(s=>(s.room||'Lab')===activeRoomTab);
+ if(!list.length){
+  tb.innerHTML='<tr><td colspan="4" style="color:#8a93a0">No signals in '+(activeRoomTab==='All'?'any room':esc(activeRoomTab))+' yet.</td></tr>';
+  return;
+ }
+ // Group by room when showing All
+ const roomsOrder=activeRoomTab==='All'?[...new Set(list.map(s=>s.room||'Lab'))]:[activeRoomTab];
+ roomsOrder.forEach(rm=>{
+  const group=list.filter(s=>(s.room||'Lab')===rm);
+  if(activeRoomTab==='All'){
+   const hr=document.createElement('tr');hr.className='room-hdr';
+   hr.innerHTML='<td colspan="4">'+esc(rm)+' ('+group.length+')</td>';
+   tb.appendChild(hr);
+  }
+  group.forEach(s=>{
+   const tr=document.createElement('tr');
+   const safeN=esc(s.name).replace(/'/g,"\\u0027");
+   const safeR=esc(s.room||'Lab').replace(/'/g,"\\u0027");
+   const qa=s.hex?analyzeSignalHex(s.hex):{frames:[],bestCount:0};
+   const bad=(qa.frames.length>0&&qa.bestCount<3);
+   const nameHtml=bad
+    ?'<b style="color:#ef4444">'+esc(s.name)+'</b> <span class="badge" style="color:#ef4444;border-color:#b91c1c" title="Only '+qa.bestCount+' identical frame(s) found — click Inspect or re-capture">\u26a0 '+qa.bestCount+'\u00d7</span>'
+    :'<b>'+esc(s.name)+'</b>';
+   tr.innerHTML='<td>'+nameHtml+' <button class="ico-btn" title="Rename signal" onclick="startRename(this,\''+safeN+'\',\''+safeR+'\')">\u270e</button></td><td>'+s.len+'</td>'
+    +'<td><input type="number" min="1" max="50" value="'+s.repeats+'" style="width:58px" onchange="setRep(\''+safeN+'\',\''+safeR+'\',this.value)"></td>'
+    +'<td style="white-space:nowrap"><button onclick="sendSig(\''+safeN+'\',\''+safeR+'\')">Send</button> '
+    +'<button class="gray" onclick="inspectSig(\''+safeN+'\',\''+safeR+'\')">Inspect</button> '
+    +'<button class="red" onclick="delSig(\''+safeN+'\',\''+safeR+'\')">Delete</button></td>';
+   tb.appendChild(tr);
+  });
+ });
+}
+function startRename(btn,name,room){
+ const td=btn.closest('td');
+ if(!td)return;
+ editingSigKey=(room||'Lab')+'\0'+name;
+ td.innerHTML='';
+ const inp=document.createElement('input');
+ inp.type='text';inp.maxLength=16;inp.value=name;inp.style.width='130px';
+ const ok=document.createElement('button');
+ ok.className='green';ok.textContent='\u2713';ok.style.padding='5px 9px';ok.style.marginLeft='4px';
+ const cx=document.createElement('button');
+ cx.className='gray';cx.textContent='\u00d7';cx.style.padding='5px 9px';cx.style.marginLeft='4px';
+ const finish=()=>{editingSigKey=null;renderSignals();};
+ const commit=()=>{
+  const nn=inp.value.trim();
+  if(!nn||nn===name){finish();return;}
+  renameSig(name,room||'Lab',nn,room||'Lab').then(done=>{editingSigKey=null;if(done)refreshSignals();else renderSignals();});
+ };
+ ok.onmousedown=e=>e.preventDefault();
+ cx.onmousedown=e=>e.preventDefault();
+ ok.onclick=commit;
+ cx.onclick=finish;
+ inp.onkeydown=e=>{if(e.key==='Enter')commit();else if(e.key==='Escape')finish();};
+ td.appendChild(inp);td.appendChild(ok);td.appendChild(cx);
+ inp.focus();inp.select();
+}
+async function renameSig(oldName,oldRoom,newName,newRoom){
+ const res=await api('/api/v1/signals/rename',{
+  method:'POST',
+  headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({name:oldName,room:oldRoom||'Lab',newName:newName,newRoom:newRoom||oldRoom||'Lab'})
+ });
+ if(res.ok){
+  log('Renamed "'+(oldRoom||'Lab')+' / '+oldName+'" \u2192 "'+(newRoom||oldRoom||'Lab')+' / '+newName+'"');
+  loadAlexa();
+  return true;
+ }
+ else{
+  log('Rename failed: '+(res.error||'bad name or already exists'));
+  return false;
+ }
+}
+async function refreshSignals(){
+ try{
+  const tb=document.getElementById('sigRows');
+  if(editingSigKey||tb.contains(document.activeElement))return;
+  const d=await api('/api/v1/signals');
+  if(d.rooms&&d.rooms.length)allRooms=d.rooms;
+  lastSignalsList=d.signals||[];
+  syncRoomControls();
+  renderSignals();
+ }catch(e){}
+}
+function toggleCapture(){
+ const st=document.getElementById('capState').innerText;
+ api(st==='capturing'?'/api/v1/capture/cancel':'/api/v1/capture/start',{method:'POST'});
+ setTimeout(refresh,300);
+}
+function cancelCapture(){api('/api/v1/capture/cancel',{method:'POST'});setTimeout(refresh,300);}
+function saveCapture(){
+ const n=document.getElementById('capName').value.trim();
+ const rm=document.getElementById('capRoom').value||selectedRoom||'Lab';
+ if(!n){log('Enter a name first.');return;}
+ if(rm==='__add__'){promptAddRoom(document.getElementById('capRoom'));return;}
+ if(lastCapQuality&&lastCapQuality.frames.length>0&&lastCapQuality.bestCount<3){
+  if(!confirm('Warning: only '+lastCapQuality.bestCount+' identical frame(s) found (want 3\u00d7 for reliable replay). Save "'+rm+' / '+n+'" anyway?'))return;
+ }
+ api('/api/v1/capture/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:n,room:rm})})
+  .then(d=>{log(d.ok?'Saved "'+rm+' / '+n+'"':'Save failed: '+(d.error||''));if(d.ok){document.getElementById('capName').value='';refreshSignals();loadAlexa();}setTimeout(refresh,300);});
+}
+let insCurrent=null;
+function inspectSig(name,room){
+ const rm=room||'Lab';
+ const s=lastSignalsList.find(x=>x.name===name&&(x.room||'Lab')===rm);
+ if(!s)return;
+ insCurrent=s;
+ document.getElementById('insTitle').innerText=rm+' / '+s.name;
+ const ir=document.getElementById('insRoom');
+ ir.innerHTML='';
+ allRooms.forEach(r=>{const o=document.createElement('option');o.value=r;o.textContent=r;ir.appendChild(o);});
+ if(!allRooms.includes(rm)){const o=document.createElement('option');o.value=rm;o.textContent=rm;ir.appendChild(o);}
+ ir.value=rm;
+ document.getElementById('insName').value=s.name;
+ document.getElementById('insHex').innerText=s.hex||'(empty)';
+ const qa=analyzeSignalHex(s.hex||'');
+ const metaEl=document.getElementById('insMeta');
+ const fEl=document.getElementById('insFrames');
+ if(qa.frames.length){
+  const good=(qa.bestCount>=3);
+  metaEl.innerText=s.len+' bytes \u00b7 repeats x'+s.repeats+' \u00b7 '
+   +(good?('\u2713 '+qa.bestCount+'\u00d7 identical'):('\u26a0 only '+qa.bestCount+'\u00d7 identical (re-capture recommended)'));
+  metaEl.style.color=good?'#22c55e':'#ef4444';
+  metaEl.style.borderColor=good?'#15803d':'#b91c1c';
+  fEl.style.display='';
+  fEl.style.borderColor=good?'#15803d':'#b91c1c';
+  fEl.innerHTML=qa.frames.map((f,idx)=>{
+   const ok=(f.code===qa.bestCode&&qa.bestCount>=2);
+   return '<div style="color:'+(ok?'#86efac':'#fca5a5')+'">Frame '+(idx+1)+' ('+f.bits+' bits): '+f.hex+' ['+f.code+']'+(ok?'':' \u26a0')+'</div>';
+  }).join('');
+ }
+ else{
+  metaEl.innerText=s.len+' bytes \u00b7 repeats x'+s.repeats;
+  metaEl.style.color='#9fb3c8';
+  metaEl.style.borderColor='#2a313c';
+  fEl.style.display='none';
+ }
+ document.getElementById('sigModal').classList.add('open');
+}
+function closeInspect(){
+ document.getElementById('sigModal').classList.remove('open');
+ insCurrent=null;
+}
+function copyInspectHex(){
+ if(!insCurrent||!insCurrent.hex)return;
+ if(navigator.clipboard&&navigator.clipboard.writeText){
+  navigator.clipboard.writeText(insCurrent.hex).then(()=>log('Copied hex for "'+insCurrent.name+'" to clipboard.'));
+ }
+ else{
+  const ta=document.createElement('textarea');ta.value=insCurrent.hex;document.body.appendChild(ta);ta.select();document.execCommand('copy');document.body.removeChild(ta);
+  log('Copied hex for "'+insCurrent.name+'" to clipboard.');
+ }
+}
+function sendInspect(){
+ if(!insCurrent)return;
+ sendSig(insCurrent.name,insCurrent.room||'Lab');
+}
+async function saveInspectRename(){
+ if(!insCurrent)return;
+ const oldN=insCurrent.name;
+ const oldR=insCurrent.room||'Lab';
+ const newN=document.getElementById('insName').value.trim();
+ const newR=document.getElementById('insRoom').value||oldR;
+ if(!newN){log('Enter a signal name.');return;}
+ if(newN===oldN&&newR===oldR){log('No changes to save.');return;}
+ const ok=await renameSig(oldN,oldR,newN,newR);
+ if(ok){
+  insCurrent.name=newN;
+  insCurrent.room=newR;
+  document.getElementById('insTitle').innerText=newR+' / '+newN;
+  refreshSignals();
+ }
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeInspect();});
+function sendSig(name,room){
+ api('/api/v1/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:name,room:room||'Lab'})})
+  .then(d=>log(d.ok?'Sending "'+(room||'Lab')+' / '+name+'"…':'Send failed: '+(d.error||'')));
+ setTimeout(refresh,1500);
+}
+function setRep(name,room,val){
+ const r=parseInt(val)||1;
+ api('/api/v1/signals/repeats',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:name,room:room||'Lab',repeats:r})})
+  .then(d=>log(d.ok?'Set "'+(room||'Lab')+' / '+name+'" repeats to '+r:'Update failed: '+(d.error||'')));
+}
+function delSig(name,room){
+ const rm=room||'Lab';
+ if(!confirm('Delete "'+rm+' / '+name+'"?'))return;
+ api('/api/v1/signals?name='+encodeURIComponent(name)+'&room='+encodeURIComponent(rm),{method:'DELETE'})
+  .then(d=>{log(d.ok?'Deleted "'+rm+' / '+name+'"':'Delete failed');refreshSignals();});
+}
+function importSignal(){
+ const n=document.getElementById('impName').value.trim(),
+       rm=document.getElementById('impRoom').value||selectedRoom||'Lab',
+       h=document.getElementById('impHex').value.trim(),
+       r=parseInt(document.getElementById('impRep').value)||1;
+ if(!n||!h){log('Name and hex required.');return;}
+ if(rm==='__add__'){promptAddRoom(document.getElementById('impRoom'));return;}
+ api('/api/v1/signals',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:n,room:rm,data:h,repeats:r})})
+  .then(d=>{log(d.ok?'Imported "'+rm+' / '+n+'"':'Import failed: '+(d.error||''));if(d.ok){document.getElementById('impHex').value='';refreshSignals();}});
+}
+function saveSettings(){
+ const f=parseFloat(document.getElementById('freq').value),d=parseFloat(document.getElementById('drate').value);
+ if(!(f>0)||!(d>0)){log('Bad settings values.');return;}
+ api('/api/v1/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({freq:f,drate:d})})
+  .then(r=>{log(r.ok?'Settings saved and applied.':'Settings failed: '+(r.error||''));settingsTouched=false;});
+}
+function sweepCont(a,b,s){
+ log('Continuous sweep '+a+'–'+b+' MHz — hold a remote button and watch the TFT peak update ~1×/s. Auto-stops after 2 min.');
+ api('/api/v1/sweepcont/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({start:a,end:b,step:s})})
+  .then(d=>{if(!d.ok)log('Continuous sweep failed: '+(d.error||''));});
+}
+function sweepContStop(){
+ api('/api/v1/sweepcont/stop',{method:'POST'})
+  .then(d=>{if(!d.ok)log('Stop failed: '+(d.error||''));else log('Continuous sweep stopping…');});
+}
+function setModulation(){
+ const m=document.getElementById('modSel').value;
+ const dev=parseFloat(document.getElementById('modDev').value)||25;
+ log('Switching modulation to '+m.toUpperCase()+' (dev '+dev+' kHz)…');
+ api('/api/v1/modulation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mod:m,dev:dev})})
+  .then(d=>{log(d.ok?'Modulation set to '+m.toUpperCase()+'. Re-run the rate scan or a capture now.':'Modulation failed: '+(d.error||''));});
+}
+function sweep(a,b,s){
+ log('Sweeping '+a+'–'+b+' MHz… press remote buttons now. Graph on TFT for 15 s.');
+ api('/api/v1/sweep',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({start:a,end:b,step:s})})
+  .then(d=>{if(!d.ok)log('Sweep failed: '+(d.error||''));});
+ setTimeout(refresh,2500);
+}
+function testRadio(){
+ log('Testing CC1101…');
+ api('/api/v1/radiotest',{method:'POST'})
+  .then(d=>{if(!d.ok)log('Test failed: '+(d.error||''));});
+ setTimeout(refresh,1200);
+}
+function modLabel(m){return m===1?'2-FSK':m===2?'GFSK':'OOK';}
+async function refreshScan(){
+ try{
+  const d=await api('/api/v1/ratescan/status');
+  const ban=document.getElementById('scanBanner');
+  const tbl=document.getElementById('scanTable');
+  const rows=document.getElementById('scanRows');
+  const bAll=document.getElementById('btnScanAll');
+  const bCur=document.getElementById('btnScanCur');
+  const bStop=document.getElementById('btnScanStop');
+  if(d.state===0){
+   ban.innerHTML='';tbl.style.display='none';
+   bAll.disabled=false;bCur.disabled=false;bStop.style.display='none';
+   return;
+  }
+  const running=(d.state===1);
+  bAll.disabled=running;bCur.disabled=running;
+  bStop.style.display=running?'':'none';
+  const res=d.results||[];
+  const bestR=(res.length>0&&d.best<res.length)?res[d.best]:null;
+  if(running){
+   let txt='<span class="badge" style="color:#f59e0b">Scanning '+d.done+'/'+d.total
+    +' · '+modLabel(d.currentMod)+' @ '+d.currentKb.toFixed(1)+' kB · '
+    +d.liveBytes+' B · '+d.liveRssi+' dBm (base '+d.liveBaseline+')</span>';
+   if(bestR&&bestR.score>=50){
+    txt+=' <span class="badge" style="color:#22c55e">Best so far: '+modLabel(bestR.mod)+' '+bestR.rate.toFixed(1)+' kB ('+bestR.score+')</span>';
+   }
+   ban.innerHTML=txt;
+  }
+  else if(bestR&&d.locked){
+   ban.innerHTML='<span class="badge" style="color:#22c55e;border-color:#15803d">\u2713 LOCKED: '
+    +modLabel(bestR.mod)+' @ '+bestR.rate.toFixed(4)+' kBaud · score '+bestR.score
+    +(bestR.periodBits?' · '+bestR.periodBits+'-bit repeating frame':'')
+    +(d.autoApplied?' — auto-applied & saved!':' — click Use to apply')+'</span>';
+  }
+  else{
+   ban.innerHTML='<span class="badge" style="color:#f59e0b">Scan finished — no clear repeating signal locked'
+    +(bestR?' (best score '+bestR.score+' at '+modLabel(bestR.mod)+' '+bestR.rate.toFixed(1)+' kB)':'')
+    +'. Try holding the remote closer and pressing continuously.</span>';
+  }
+  tbl.style.display=res.length?'':'none';rows.innerHTML='';
+  res.forEach((r,i)=>{
+   const tr=document.createElement('tr');
+   const isBest=(i===d.best&&r.score>=50);
+   if(isBest)tr.style.background='#0f291e';
+   const vColor=r.verdict==='LOCKED'?'#22c55e':r.verdict==='weak'?'#f59e0b':'#8a93a0';
+   const vText=esc(r.verdict)+(r.periodBits?' '+r.periodBits+'b':'');
+   tr.innerHTML='<td>'+modLabel(r.mod)+'</td>'
+    +'<td>'+r.rate.toFixed(1)+(isBest?' \u2605':'')+'</td>'
+    +'<td style="font-weight:700;color:'+vColor+'">'+r.score+'</td>'
+    +'<td style="color:'+vColor+'">'+vText+'</td>'
+    +'<td>'+r.bytes+'</td>'
+    +'<td>'+r.peak+'/'+r.baseline+'</td>'
+    +'<td style="font-family:monospace;font-size:.82em">'+(r.hex||'\u2014')+'</td>'
+    +'<td>'+(r.bytes>0?'<button class="gray" onclick="useCandidate('+r.mod+','+(r.dev||25)+','+r.rate+')">Use</button>':'')+'</td>';
+   rows.appendChild(tr);
+  });
+ }catch(e){}
+}
+function startScan(mode){
+ const autoApply=document.getElementById('scanAutoApply').checked;
+ api('/api/v1/ratescan/start',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({mode:mode||'all',autoApply:autoApply})})
+  .then(d=>{log(d.ok?'Auto-detect scan running — hold or repeatedly press your remote button now!':'Scan failed: '+(d.error||''));});
+ setTimeout(refreshScan,400);
+}
+function cancelScan(){
+ api('/api/v1/ratescan/cancel',{method:'POST'})
+  .then(d=>{log(d.ok?'Scan cancelled.':'Cancel failed');});
+ setTimeout(refreshScan,300);
+}
+function useCandidate(modIdx,devKhz,kb){
+ const f=parseFloat(document.getElementById('freq').value)||304.25;
+ document.getElementById('drate').value=kb.toFixed(4);
+ document.getElementById('modSel').value=modIdx===1?'2fsk':modIdx===2?'gfsk':'ook';
+ document.getElementById('modDev').value=(devKhz||25).toFixed(0);
+ settingsTouched=false;
+ api('/api/v1/settings',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({freq:f,drate:kb,mod:modIdx,dev:devKhz||25})})
+  .then(r=>{log(r.ok?'Applied & saved '+modLabel(modIdx)+' @ '+kb.toFixed(4)+' kBaud. Ready to Capture!':'Apply failed: '+(r.error||''));setTimeout(refresh,400);});
+}
+function sweepCustom(){
+ sweep(parseFloat(document.getElementById('swStart').value),
+       parseFloat(document.getElementById('swEnd').value),
+       parseFloat(document.getElementById('swStep').value));
+}
+function uploadOta(){
+ const fi=document.getElementById('otaFile');
+ if(!fi.files||!fi.files.length){log('Choose a firmware.bin file first.');return;}
+ const file=fi.files[0];
+ if(!confirm('Flash "'+file.name+'" ('+Math.round(file.size/1024)+' KB) over Wi-Fi and reboot?'))return;
+ const btn=document.getElementById('btnOta'),prog=document.getElementById('otaProg'),
+       wrap=document.getElementById('otaBarWrap'),bar=document.getElementById('otaBar');
+ btn.disabled=true;wrap.style.display='';bar.style.width='0%';prog.innerText='0%';
+ const fd=new FormData();fd.append('firmware',file,file.name);
+ const xhr=new XMLHttpRequest();
+ xhr.open('POST','/api/v1/ota',true);
+ xhr.upload.onprogress=e=>{
+  if(e.lengthComputable){
+   const pct=Math.round(e.loaded*100/e.total);
+   bar.style.width=pct+'%';prog.innerText=pct+'%';
+  }
+ };
+ xhr.onload=()=>{
+  try{
+   const r=JSON.parse(xhr.responseText);
+   if(r.ok){
+    bar.style.width='100%';prog.innerText='Rebooting…';
+    log('OTA flashed ('+r.bytes+' bytes). Device rebooting — reloading in 6 s…');
+    setTimeout(()=>location.reload(),6000);
+   }
+   else{
+    prog.innerText='Failed';btn.disabled=false;
+    log('OTA failed: '+(r.error||'unknown error'));
+   }
+  }catch(e){prog.innerText='Error';btn.disabled=false;log('OTA response error');}
+ };
+ xhr.onerror=()=>{prog.innerText='Network error';btn.disabled=false;log('OTA upload failed');};
+ xhr.send(fd);
+}
+async function loadAlexa(){
+ try{
+  const a=await api('/api/v1/alexa');
+  document.getElementById('alxEn').checked=!!a.enabled;
+  const st=document.getElementById('alxState');
+  if(!a.enabled){st.innerText='disabled';st.style.color='#8a93a0';}
+  else if(a.ssdp){st.innerText='\u2713 ready (SSDP + Hue API)';st.style.color='#22c55e';}
+  else{st.innerText='waiting for Wi-Fi';st.style.color='#f59e0b';}
+  const devs=a.devices||[];
+  const el=document.getElementById('alxDevs');
+  if(!devs.length){el.innerText='No rooms with fan/light signals yet.';return;}
+  el.innerHTML='<b>Voice devices ('+devs.length+'):</b> '+devs.map(d=>
+   '<span class="badge" style="margin:2px 4px 2px 0">'+esc(d.name)
+   +(d.type==='fan'?' (On/Off · Low/Med/High)':' (On/Off)')+'</span>'
+  ).join('');
+ }catch(e){}
+}
+function saveAlexa(){
+ const en=document.getElementById('alxEn').checked;
+ api('/api/v1/alexa',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:en})})
+  .then(r=>{log(r.ok?(en?'Local Alexa enabled — say "Alexa, discover devices"':'Local Alexa disabled'):'Alexa update failed');loadAlexa();});
+}
+async function loadMqtt(){
+ try{
+  const m=await api('/api/v1/mqtt');
+  document.getElementById('mqEn').checked=!!m.enabled;
+  document.getElementById('mqHost').value=m.host||'';
+  document.getElementById('mqPort').value=m.port||1883;
+  document.getElementById('mqUser').value=m.user||'';
+  document.getElementById('mqPass').placeholder=m.hasPass?'(saved — leave blank to keep)':'(optional)';
+  document.getElementById('mqBase').value=m.baseTopic||'fantxtic';
+  document.getElementById('mqHa').value=m.haPrefix||'homeassistant';
+ }catch(e){}
+}
+function saveMqtt(){
+ const body={
+  enabled:document.getElementById('mqEn').checked,
+  host:document.getElementById('mqHost').value.trim(),
+  port:parseInt(document.getElementById('mqPort').value)||1883,
+  user:document.getElementById('mqUser').value.trim(),
+  pass:document.getElementById('mqPass').value,
+  baseTopic:document.getElementById('mqBase').value.trim()||'fantxtic',
+  haPrefix:document.getElementById('mqHa').value.trim()||'homeassistant'
+ };
+ api('/api/v1/mqtt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  .then(r=>{
+   if(r.ok){document.getElementById('mqPass').value='';log('MQTT settings saved — connecting…');loadMqtt();setTimeout(refresh,1500);}
+   else log('MQTT save failed: '+(r.error||''));
+  });
+}
+function republishMqtt(){
+ api('/api/v1/mqtt/republish',{method:'POST'})
+  .then(r=>log(r.ok?'Queued Home Assistant MQTT discovery republish.':'Failed: '+(r.error||'')));
+}
+async function loadPins(){
+ try{
+  const p=await api('/api/v1/pins');
+  document.getElementById('pinSck').value=p.sck;
+  document.getElementById('pinMiso').value=p.miso;
+  document.getElementById('pinMosi').value=p.mosi;
+  document.getElementById('pinCsn').value=p.csn;
+  document.getElementById('pinGdo0').value=p.gdo0;
+  document.getElementById('pinTft').checked=!!p.tft;
+ }catch(e){}
+}
+function pinPreset(sck,miso,mosi,csn,gdo0,tft){
+ document.getElementById('pinSck').value=sck;
+ document.getElementById('pinMiso').value=miso;
+ document.getElementById('pinMosi').value=mosi;
+ document.getElementById('pinCsn').value=csn;
+ document.getElementById('pinGdo0').value=gdo0;
+ document.getElementById('pinTft').checked=tft;
+ log('Preset loaded — click "Save Pins & Reboot" to apply.');
+}
+function savePins(){
+ const body={
+  sck:parseInt(document.getElementById('pinSck').value),
+  miso:parseInt(document.getElementById('pinMiso').value),
+  mosi:parseInt(document.getElementById('pinMosi').value),
+  csn:parseInt(document.getElementById('pinCsn').value),
+  gdo0:parseInt(document.getElementById('pinGdo0').value),
+  tft:document.getElementById('pinTft').checked
+ };
+ if(!confirm('Save CC1101 GPIO pins (SCK='+body.sck+', MISO='+body.miso+', MOSI='+body.mosi+', CSN='+body.csn+', GDO0='+body.gdo0+') and reboot?'))return;
+ api('/api/v1/pins',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  .then(r=>{
+   if(r.ok){log('Pins saved! Device rebooting — reloading in 5 s…');setTimeout(()=>location.reload(),5000);}
+   else log('Pin save failed: '+(r.error||'invalid pins'));
+  });
+}
+async function loadAuth(){
+ try{
+  const a=await api('/api/v1/auth');
+  const st=document.getElementById('authState');
+  document.getElementById('authUser').value=a.user||'admin';
+  if(a.enabled){st.innerText='\u2713 protected (user: '+(a.user||'admin')+')';st.style.color='#22c55e';}
+  else{st.innerText='disabled (open LAN access)';st.style.color='#8a93a0';}
+ }catch(e){}
+}
+function saveAuth(disable){
+ const u=document.getElementById('authUser').value.trim()||'admin';
+ const p1=document.getElementById('authPass').value;
+ const p2=document.getElementById('authPass2').value;
+ if(!disable){
+  if(!p1){log('Enter a password first (or click Disable Password).');return;}
+  if(p1!==p2){log('Passwords do not match.');return;}
+ }
+ if(disable&&!confirm('Disable web password protection?'))return;
+ api('/api/v1/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:u,pass:disable?'':p1})})
+  .then(r=>{
+   if(r.ok){
+    document.getElementById('authPass').value='';
+    document.getElementById('authPass2').value='';
+    log(disable?'Web password disabled.':'Web password saved! Your browser will prompt for it on the next request.');
+    loadAuth();
+   }
+   else log('Password update failed: '+(r.error||''));
+  });
+}
+function showTab(t){
+ const isCfg=(t==='config');
+ document.getElementById('tabCapture').style.display=isCfg?'none':'';
+ document.getElementById('tabConfig').style.display=isCfg?'':'none';
+ document.getElementById('navCap').className='nav-btn'+(isCfg?'':' active');
+ document.getElementById('navCfg').className='nav-btn'+(isCfg?' active':'');
+ if(location.hash!==(isCfg?'#config':'#capture'))history.replaceState(null,'',isCfg?'#config':'#capture');
+}
+showTab(location.hash==='#config'?'config':'capture');
+refresh();refreshSignals();loadMqtt();loadAlexa();loadAuth();loadPins();
+setInterval(refresh,1500);
+setInterval(refreshSignals,5000);
+setInterval(refreshScan,1000);
+refreshScan();
+</script></body></html>)rawliteral";
+  req->send(200, "text/html; charset=utf-8", PAGE);
+}
+
+// ---------------------------------------------------------------------------
+// Status
+// ---------------------------------------------------------------------------
+void WebUi::handleStatus(AsyncWebServerRequest* req) {
+  RadioStatus st;
+  readStatus(st);
+  bool conn = WiFi.status() == WL_CONNECTED;
+
+  DynamicJsonDocument doc(1536);
+  JsonObject w = doc.createNestedObject("wifi");
+  w["connected"] = conn;
+  w["ssid"] = conn ? WiFi.SSID() : "";
+  w["ip"] = conn ? WiFi.localIP().toString() : WiFi.softAPIP().toString();
+  w["rssi"] = conn ? WiFi.RSSI() : 0;
+  w["apIp"] = WiFi.softAPIP().toString();
+  JsonObject rf = doc.createNestedObject("rf");
+  rf["freq"] = st.freqMhz;
+  rf["drate"] = st.drateKb;
+  rf["rssi"] = st.rssiDbm;
+  rf["modulation"] = st.modulation;
+  rf["deviationKhz"] = st.deviationKhz;
+  rf["sweepCont"] = st.sweepCont;
+  JsonObject cap = doc.createNestedObject("capture");
+  cap["state"] = captureStateStr(st.captureState);
+  cap["bytes"] = st.capturedBytes;
+  cap["overflows"] = st.capOverflows;
+  cap["peakRssi"] = st.capPeakRssi;
+  cap["gate"] = st.capGate;
+  cap["repeats"] = st.capRepeatCount;
+  cap["repeatPct"] = st.capRepeatPct;
+  cap["periodBits"] = st.capPeriodBits;
+  cap["trimOffset"] = st.capTrimOffset;
+  cap["hex"] = st.capHex;
+  cap["mdmcfg2"] = st.capMdmCfg2;
+  cap["pktctrl0"] = st.capPktCtrl0;
+  cap["marc"] = st.capMarc;
+  cap["rxb"] = st.capRxb;
+  cap["resets"] = st.capResets;
+  JsonObject last = doc.createNestedObject("last");
+  last["action"] = st.lastAction;
+  last["ok"] = st.lastActionOk;
+  JsonObject ota = doc.createNestedObject("ota");
+  const esp_partition_t* runPart = esp_ota_get_running_partition();
+  ota["slot"] = runPart ? runPart->label : "unknown";
+  ota["built"] = __DATE__ " " __TIME__;
+  JsonObject mq = doc.createNestedObject("mqtt");
+  mq["enabled"] = st.mqttEnabled;
+  mq["connected"] = st.mqttConnected;
+  mq["state"] = st.mqttState;
+  doc["signals"] = st.signalCount;
+  doc["loopMs"] = st.loopMs;
+
+  String out;
+  serializeJson(doc, out);
+  req->send(200, "application/json", out);
+}
+
+// ---------------------------------------------------------------------------
+// Rooms & Signals
+// ---------------------------------------------------------------------------
+static void appendJsonEscaped(String& out, const char* s) {
+  for (const char* p = s; p && *p; p++) {
+    if (*p == '"' || *p == '\\') out += '\\';
+    out += *p;
+  }
+}
+
+void WebUi::handleRoomsGet(AsyncWebServerRequest* req) {
+  char rooms[SIG_MAX_ROOMS][SIG_MAX_ROOM + 1];
+  int nr = store_->listRooms(rooms, SIG_MAX_ROOMS);
+  String j = "{\"rooms\":[";
+  for (int i = 0; i < nr; i++) {
+    if (i > 0) j += ',';
+    j += '"'; appendJsonEscaped(j, rooms[i]); j += '"';
+  }
+  j += "]}";
+  req->send(200, "application/json", j);
+}
+
+void WebUi::handleRoomAdd(AsyncWebServerRequest* req) {
+  DynamicJsonDocument doc(128);
+  if (bodyLen_ == 0 || deserializeJson(doc, bodyBuf_)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"need JSON {room}\"}");
+    return;
+  }
+  const char* room = doc["room"] | "";
+  if (!validName(room)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"bad room name (A-Z a-z 0-9 _- space, max 16)\"}");
+    return;
+  }
+  if (!store_->addRoom(room)) {
+    req->send(409, "application/json",
+              "{\"ok\":false,\"error\":\"room list full or invalid\"}");
+    return;
+  }
+  char rooms[SIG_MAX_ROOMS][SIG_MAX_ROOM + 1];
+  int nr = store_->listRooms(rooms, SIG_MAX_ROOMS);
+  String j = "{\"ok\":true,\"rooms\":[";
+  for (int i = 0; i < nr; i++) {
+    if (i > 0) j += ',';
+    j += '"'; appendJsonEscaped(j, rooms[i]); j += '"';
+  }
+  j += "]}";
+  req->send(200, "application/json", j);
+}
+
+void WebUi::handleSignalsGet(AsyncWebServerRequest* req) {
+  char rooms[SIG_MAX_ROOMS][SIG_MAX_ROOM + 1];
+  int nr = store_->listRooms(rooms, SIG_MAX_ROOMS);
+
+  SignalInfo infos[SIG_MAX_COUNT];
+  int n = store_->list(infos, SIG_MAX_COUNT);
+
+  String j;
+  j.reserve(256 + n * 280);
+  j += "{\"rooms\":[";
+  for (int i = 0; i < nr; i++) {
+    if (i > 0) j += ',';
+    j += '"'; appendJsonEscaped(j, rooms[i]); j += '"';
+  }
+  j += "],\"signals\":[";
+  uint8_t data[RF_MAX_PACKET_LEN];
+  char hexBuf[RF_MAX_PACKET_LEN * 2 + 1];
+  for (int i = 0; i < n; i++) {
+    if (i > 0) j += ',';
+    size_t len = 0;
+    uint8_t reps = infos[i].repeats;
+    hexBuf[0] = 0;
+    if (store_->get(infos[i].name, data, sizeof(data), len, reps,
+                    infos[i].room)) {
+      char* hp = hexBuf;
+      for (size_t b = 0; b < len && b < RF_MAX_PACKET_LEN; b++) {
+        hp += sprintf(hp, "%02X", data[b]);
+      }
+      *hp = 0;
+    }
+    j += "{\"name\":\"";     appendJsonEscaped(j, infos[i].name);
+    j += "\",\"room\":\"";   appendJsonEscaped(j, infos[i].room);
+    j += "\",\"len\":";      j += String((unsigned)infos[i].len);
+    j += ",\"repeats\":";    j += String((unsigned)infos[i].repeats);
+    j += ",\"hex\":\"";      j += hexBuf;
+    j += "\"}";
+  }
+  j += "]}";
+  req->send(200, "application/json", j);
+}
+
+void WebUi::handleSignalImport(AsyncWebServerRequest* req) {
+  DynamicJsonDocument doc(1024);
+  if (bodyLen_ == 0 || deserializeJson(doc, bodyBuf_)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"need JSON {name, room?, data, repeats}\"}");
+    return;
+  }
+  const char* name = doc["name"] | "";
+  const char* room = doc["room"] | SIG_DEFAULT_ROOM;
+  const char* hex = doc["data"] | "";
+  uint8_t repeats = doc["repeats"] | RF_DEFAULT_REPEATS;
+
+  if (!validName(name) || !validName(room)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"bad name or room (A-Z a-z 0-9 _- space, max 16)\"}");
+    return;
+  }
+  uint8_t data[RF_MAX_PACKET_LEN];
+  size_t len;
+  if (!hexToBytes(hex, data, sizeof(data), len)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"bad hex data\"}");
+    return;
+  }
+  if (!store_->save(name, data, len, repeats, room)) {
+    req->send(409, "application/json",
+              "{\"ok\":false,\"error\":\"store full or write failed\"}");
+    return;
+  }
+  {
+    xSemaphoreTake(g_statusMutex, portMAX_DELAY);
+    g_status.signalCount = store_->count();
+    xSemaphoreGive(g_statusMutex);
+  }
+  enqueueCommand(CMD_MQTT_REPUBLISH);
+  if (alexa_) alexa_->refreshDevices();
+  req->send(200, "application/json", "{\"ok\":true}");
+}
+
+void WebUi::handleSignalRepeats(AsyncWebServerRequest* req) {
+  DynamicJsonDocument doc(192);
+  if (bodyLen_ == 0 || deserializeJson(doc, bodyBuf_)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"need JSON {name, room?, repeats}\"}");
+    return;
+  }
+  const char* name = doc["name"] | "";
+  const char* room = doc["room"] | SIG_DEFAULT_ROOM;
+  uint8_t repeats = doc["repeats"] | 1;
+  if (!validName(name) || !validName(room) || repeats == 0 ||
+      repeats > SIG_MAX_REPEATS) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"bad name, room, or repeats (1-50)\"}");
+    return;
+  }
+  if (!store_->setRepeats(name, repeats, room)) {
+    req->send(404, "application/json",
+              "{\"ok\":false,\"error\":\"not found\"}");
+    return;
+  }
+  req->send(200, "application/json", "{\"ok\":true}");
+}
+
+void WebUi::handleSignalRename(AsyncWebServerRequest* req) {
+  DynamicJsonDocument doc(256);
+  if (bodyLen_ == 0 || deserializeJson(doc, bodyBuf_)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"need JSON {name, room?, newName, newRoom?}\"}");
+    return;
+  }
+  const char* oldName = doc["name"] | "";
+  const char* oldRoom = doc["room"] | SIG_DEFAULT_ROOM;
+  const char* newName = doc["newName"] | "";
+  const char* newRoom = doc["newRoom"] | oldRoom;
+  if (!validName(oldName) || !validName(oldRoom) ||
+      !validName(newName) || !validName(newRoom)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"bad name or room (A-Z a-z 0-9 _- space, max 16)\"}");
+    return;
+  }
+  if (!store_->exists(oldName, oldRoom)) {
+    req->send(404, "application/json",
+              "{\"ok\":false,\"error\":\"signal not found\"}");
+    return;
+  }
+  bool sameTarget = (strcmp(oldName, newName) == 0 && strcmp(oldRoom, newRoom) == 0);
+  if (!sameTarget && store_->exists(newName, newRoom)) {
+    req->send(409, "application/json",
+              "{\"ok\":false,\"error\":\"a signal with that name already exists in that room\"}");
+    return;
+  }
+  if (!store_->rename(oldName, oldRoom, newName, newRoom)) {
+    req->send(500, "application/json",
+              "{\"ok\":false,\"error\":\"rename failed\"}");
+    return;
+  }
+  enqueueCommand(CMD_MQTT_REPUBLISH);
+  if (alexa_) alexa_->refreshDevices();
+  req->send(200, "application/json", "{\"ok\":true}");
+}
+
+void WebUi::handleSignalDelete(AsyncWebServerRequest* req) {
+  if (!req->hasParam("name")) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"missing ?name=\"}");
+    return;
+  }
+  String name = req->getParam("name")->value();
+  String room = req->hasParam("room") ? req->getParam("room")->value()
+                                      : String(SIG_DEFAULT_ROOM);
+  if (!store_->remove(name.c_str(), room.c_str())) {
+    req->send(404, "application/json",
+              "{\"ok\":false,\"error\":\"not found\"}");
+    return;
+  }
+  {
+    xSemaphoreTake(g_statusMutex, portMAX_DELAY);
+    g_status.signalCount = store_->count();
+    xSemaphoreGive(g_statusMutex);
+  }
+  enqueueCommand(CMD_MQTT_REPUBLISH);
+  if (alexa_) alexa_->refreshDevices();
+  req->send(200, "application/json", "{\"ok\":true}");
+}
+
+// ---------------------------------------------------------------------------
+// Send
+// ---------------------------------------------------------------------------
+void WebUi::handleSend(AsyncWebServerRequest* req) {
+  DynamicJsonDocument doc(192);
+  if (bodyLen_ == 0 || deserializeJson(doc, bodyBuf_)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"need JSON {name, room?, repeats?}\"}");
+    return;
+  }
+  const char* name = doc["name"] | "";
+  const char* room = doc["room"] | SIG_DEFAULT_ROOM;
+  if (!validName(name) || !validName(room)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"bad name or room\"}");
+    return;
+  }
+  uint8_t repeats = doc["repeats"] | 0;  // 0 => use stored repeats
+  if (!enqueueCommand(CMD_SEND, name, repeats, 0, 0, 0, 0, 0, room)) {
+    req->send(503, "application/json",
+              "{\"ok\":false,\"error\":\"command queue full\"}");
+    return;
+  }
+  req->send(200, "application/json", "{\"ok\":true,\"queued\":true}");
+}
+
+// ---------------------------------------------------------------------------
+// Capture
+// ---------------------------------------------------------------------------
+void WebUi::handleCaptureStart(AsyncWebServerRequest* req) {
+  RadioStatus st;
+  readStatus(st);
+  if (st.captureState == 1) {
+    req->send(409, "application/json",
+              "{\"ok\":false,\"error\":\"already capturing\"}");
+    return;
+  }
+  if (!enqueueCommand(CMD_CAPTURE_START)) {
+    req->send(503, "application/json",
+              "{\"ok\":false,\"error\":\"command queue full\"}");
+    return;
+  }
+  req->send(200, "application/json", "{\"ok\":true,\"queued\":true}");
+}
+
+void WebUi::handleCaptureCancel(AsyncWebServerRequest* req) {
+  if (!enqueueCommand(CMD_CAPTURE_CANCEL)) {
+    req->send(503, "application/json",
+              "{\"ok\":false,\"error\":\"command queue full\"}");
+    return;
+  }
+  req->send(200, "application/json", "{\"ok\":true,\"queued\":true}");
+}
+
+void WebUi::handleCaptureSave(AsyncWebServerRequest* req) {
+  DynamicJsonDocument doc(192);
+  if (bodyLen_ == 0 || deserializeJson(doc, bodyBuf_)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"need JSON {name, room?}\"}");
+    return;
+  }
+  const char* name = doc["name"] | "";
+  const char* room = doc["room"] | SIG_DEFAULT_ROOM;
+  if (!validName(name) || !validName(room)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"bad name or room\"}");
+    return;
+  }
+  RadioStatus st;
+  readStatus(st);
+  if (st.captureState != 2) {  // COMPLETE
+    req->send(409, "application/json",
+              "{\"ok\":false,\"error\":\"no completed capture to save\"}");
+    return;
+  }
+  if (!enqueueCommand(CMD_CAPTURE_SAVE, name, 0, 0, 0, 0, 0, 0, room)) {
+    req->send(503, "application/json",
+              "{\"ok\":false,\"error\":\"command queue full\"}");
+    return;
+  }
+  req->send(200, "application/json", "{\"ok\":true,\"queued\":true}");
+}
+
+void WebUi::handleCaptureStatus(AsyncWebServerRequest* req) {
+  RadioStatus st;
+  readStatus(st);
+  DynamicJsonDocument doc(96);
+  doc["state"] = captureStateStr(st.captureState);
+  doc["bytes"] = st.capturedBytes;
+  String out;
+  serializeJson(doc, out);
+  req->send(200, "application/json", out);
+}
+
+// ---------------------------------------------------------------------------
+// RF settings (NVS namespace "rf"; loop applies them via CMD_APPLY_SETTINGS)
+// ---------------------------------------------------------------------------
+void WebUi::handleSettingsGet(AsyncWebServerRequest* req) {
+  Preferences prefs;
+  double f = RF_DEFAULT_FREQ_MHZ, d = RF_DEFAULT_DRATE_KB, dev = 25.0;
+  uint8_t mod = 0;
+  if (prefs.begin("rf", true)) {
+    f = prefs.getDouble("freq", f);
+    d = prefs.getDouble("drate", d);
+    mod = prefs.getUChar("mod", mod);
+    dev = prefs.getDouble("dev", dev);
+    prefs.end();
+  }
+  DynamicJsonDocument doc(160);
+  doc["freq"] = f;
+  doc["drate"] = d;
+  doc["mod"] = mod;
+  doc["dev"] = dev;
+  String out;
+  serializeJson(doc, out);
+  req->send(200, "application/json", out);
+}
+
+void WebUi::handleSettingsSet(AsyncWebServerRequest* req) {
+  DynamicJsonDocument doc(192);
+  if (bodyLen_ == 0 || deserializeJson(doc, bodyBuf_)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"need JSON {freq, drate, mod?, dev?}\"}");
+    return;
+  }
+  double f = doc["freq"] | RF_DEFAULT_FREQ_MHZ;
+  double d = doc["drate"] | RF_DEFAULT_DRATE_KB;
+  if (f < RF_MIN_FREQ_MHZ || f > RF_MAX_FREQ_MHZ ||
+      d < RF_MIN_DRATE_KB || d > RF_MAX_DRATE_KB) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"freq must be 300-348.5 or 387-464 MHz, drate 0.6-500 kBaud\"}");
+    return;
+  }
+  Preferences prefs;
+  if (!prefs.begin("rf", false)) {
+    req->send(500, "application/json",
+              "{\"ok\":false,\"error\":\"NVS write failed\"}");
+    return;
+  }
+  prefs.putDouble("freq", f);
+  prefs.putDouble("drate", d);
+  if (doc.containsKey("mod")) {
+    uint8_t mod = 0;
+    if (doc["mod"].is<const char*>()) {
+      const char* m = doc["mod"];
+      if (strcmp(m, "2fsk") == 0 || strcmp(m, "fsk") == 0) mod = 1;
+      else if (strcmp(m, "gfsk") == 0) mod = 2;
+    }
+    else {
+      int mi = doc["mod"] | 0;
+      mod = (mi >= 0 && mi <= 2) ? (uint8_t)mi : 0;
+    }
+    prefs.putUChar("mod", mod);
+  }
+  if (doc.containsKey("dev")) {
+    double dev = doc["dev"] | 25.0;
+    if (dev >= 1.5 && dev <= 380.0) prefs.putDouble("dev", dev);
+  }
+  prefs.end();
+
+  if (!enqueueCommand(CMD_APPLY_SETTINGS)) {
+    req->send(503, "application/json",
+              "{\"ok\":false,\"error\":\"command queue full\"}");
+    return;
+  }
+  req->send(200, "application/json", "{\"ok\":true,\"queued\":true}");
+}
+
+void WebUi::handleModulationSet(AsyncWebServerRequest* req) {
+  DynamicJsonDocument doc(96);
+  if (bodyLen_ == 0 || deserializeJson(doc, bodyBuf_)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"need JSON {mod, dev}\"}");
+    return;
+  }
+  const char* m = doc["mod"] | "ook";
+  uint8_t mod = 0;
+  if (strcmp(m, "2fsk") == 0 || strcmp(m, "fsk") == 0) mod = 1;
+  else if (strcmp(m, "gfsk") == 0) mod = 2;
+  else if (strcmp(m, "ook") != 0 && strcmp(m, "ask") != 0) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"mod must be ook, 2fsk, or gfsk\"}");
+    return;
+  }
+  double dev = doc["dev"] | 25.0;
+  if (dev < 1.5 || dev > 380.0) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"dev must be 1.5-380 kHz\"}");
+    return;
+  }
+  if (!enqueueCommand(CMD_SET_MODULATION, "", 0, 0, 0, 0, mod, dev)) {
+    req->send(503, "application/json",
+              "{\"ok\":false,\"error\":\"command queue full\"}");
+    return;
+  }
+  req->send(200, "application/json", "{\"ok\":true,\"queued\":true}");
+}
+
+void WebUi::handleSweep(AsyncWebServerRequest* req) {
+  DynamicJsonDocument doc(128);
+  if (bodyLen_ == 0 || deserializeJson(doc, bodyBuf_)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"need JSON {start, end, step}\"}");
+    return;
+  }
+  double start = doc["start"] | 0.0;
+  double end = doc["end"] | 0.0;
+  double step = doc["step"] | 0.0;
+  bool inBand = (start >= 300 && end <= 348.5) || (start >= 387 && end <= 464);
+  if (!inBand || start >= end || step <= 0 || (end - start) / step > 240) {
+    req->send(
+        400, "application/json",
+        "{\"ok\":false,\"error\":\"need 300-348.5 or 387-464 MHz, start<end, step>0, max 240 bins\"}");
+    return;
+  }
+  if (!enqueueCommand(CMD_SWEEP, "", 0, start, end, step)) {
+    req->send(503, "application/json",
+              "{\"ok\":false,\"error\":\"command queue full\"}");
+    return;
+  }
+  req->send(200, "application/json", "{\"ok\":true,\"queued\":true}");
+}
+
+void WebUi::handleSweepContStart(AsyncWebServerRequest* req) {
+  double start = 300.0, end = 320.0, step = 0.25;
+  if (bodyLen_ > 0) {
+    DynamicJsonDocument doc(128);
+    if (deserializeJson(doc, bodyBuf_)) {
+      req->send(400, "application/json",
+                "{\"ok\":false,\"error\":\"bad JSON\"}");
+      return;
+    }
+    start = doc["start"] | 300.0;
+    end = doc["end"] | 320.0;
+    step = doc["step"] | 0.25;
+  }
+  // A range straddling the 348.5-387 tuning gap means "all bands": the
+  // loop alternates passes over 300-348.5 and 387-464.
+  bool straddle = start < 387.0 && end > 348.5;
+  bool inRange = start >= 300 && end <= 464 && start < end && step > 0;
+  bool tooManyBins = !straddle && (end - start) / step > 240;
+  if (!inRange || tooManyBins) {
+    req->send(
+        400, "application/json",
+        "{\"ok\":false,\"error\":\"need 300-464 MHz (straddling 348.5-387 = all bands), start<end, step>0, max 240 bins per band\"}");
+    return;
+  }
+  if (!enqueueCommand(CMD_SWEEP_CONT, "", 0, start, end, step)) {
+    req->send(503, "application/json",
+              "{\"ok\":false,\"error\":\"command queue full\"}");
+    return;
+  }
+  req->send(200, "application/json", "{\"ok\":true,\"queued\":true}");
+}
+
+void WebUi::handleSweepContStop(AsyncWebServerRequest* req) {
+  if (!enqueueCommand(CMD_SWEEP_CONT_STOP)) {
+    req->send(503, "application/json",
+              "{\"ok\":false,\"error\":\"command queue full\"}");
+    return;
+  }
+  req->send(200, "application/json", "{\"ok\":true,\"queued\":true}");
+}
+
+void WebUi::handleRadioTest(AsyncWebServerRequest* req) {
+  if (!enqueueCommand(CMD_RADIO_TEST)) {
+    req->send(503, "application/json",
+              "{\"ok\":false,\"error\":\"command queue full\"}");
+    return;
+  }
+  req->send(200, "application/json", "{\"ok\":true,\"queued\":true}");
+}
+
+// ---------------------------------------------------------------------------
+// RF debug dump: POST queues the sample (loop task, ~0.5 s), GET returns the
+// last dump as JSON.
+// ---------------------------------------------------------------------------
+void WebUi::handleRfDebugPost(AsyncWebServerRequest* req) {
+  if (!enqueueCommand(CMD_RFDEBUG)) {
+    req->send(503, "application/json",
+              "{\"ok\":false,\"error\":\"command queue full\"}");
+    return;
+  }
+  req->send(200, "application/json", "{\"ok\":true,\"queued\":true}");
+}
+
+static String hexSeq(const uint8_t* p, size_t n) {
+  String s;
+  char b[4];
+  for (size_t i = 0; i < n; i++) {
+    snprintf(b, sizeof(b), "%02X", p[i]);
+    if (i) s += ' ';
+    s += b;
+  }
+  return s;
+}
+
+void WebUi::handleRfDebugGet(AsyncWebServerRequest* req) {
+  Cc1101Radio::RfDebug d;
+  xSemaphoreTake(g_statusMutex, portMAX_DELAY);
+  d = g_rfDebug;
+  xSemaphoreGive(g_statusMutex);
+  String rxb, rssi;
+  for (int i = 0; i < 12; i++) {
+    char b[8];
+    snprintf(b, sizeof(b), "%02X", d.rxbSeries[i]);
+    if (i) rxb += ' ';
+    rxb += b;
+    snprintf(b, sizeof(b), "%d", (int)d.rssiSeries[i]);
+    if (i) rssi += ' ';
+    rssi += b;
+  }
+  char part[8], ver[8], marc[8];
+  snprintf(part, sizeof(part), "%02X", d.partnum);
+  snprintf(ver, sizeof(ver), "%02X", d.version);
+  snprintf(marc, sizeof(marc), "%02X", d.marc);
+  String j;
+  j += "{\"ok\":"; j += d.valid ? "true" : "false";
+  j += ",\"valid\":"; j += d.valid ? "true" : "false";
+  j += ",\"atMs\":"; j += String((unsigned long)d.atMs);
+  j += ",\"partnum\":\"0x"; j += part; j += "\"";
+  j += ",\"version\":\"0x"; j += ver; j += "\"";
+  j += ",\"marc\":\"0x"; j += marc; j += "\"";
+  j += ",\"pktlen\":\""; j += hexSeq(&d.pktlen, 1);
+  j += "\",\"pktctrl0\":\""; j += hexSeq(&d.pktctrl0, 1);
+  j += "\",\"pktctrl1\":\""; j += hexSeq(&d.pktctrl1, 1);
+  j += "\",\"mdmcfg1\":\""; j += hexSeq(&d.mdmcfg1, 1);
+  j += "\",\"mdmcfg2\":\""; j += hexSeq(&d.mdmcfg2, 1);
+  j += "\",\"mdmcfg3\":\""; j += hexSeq(&d.mdmcfg3, 1);
+  j += "\",\"mdmcfg4\":\""; j += hexSeq(&d.mdmcfg4, 1);
+  j += "\",\"deviatn\":\""; j += hexSeq(&d.deviatn, 1);
+  j += "\",\"agcctrl0\":\""; j += hexSeq(&d.agcctrl0, 1);
+  j += "\",\"agcctrl1\":\""; j += hexSeq(&d.agcctrl1, 1);
+  j += "\",\"agcctrl2\":\""; j += hexSeq(&d.agcctrl2, 1);
+  j += "\",\"mcsm0\":\""; j += hexSeq(&d.mcsm0, 1);
+  j += "\",\"mcsm1\":\""; j += hexSeq(&d.mcsm1, 1);
+  j += "\",\"mcsm2\":\""; j += hexSeq(&d.mcsm2, 1);
+  j += "\",\"freq\":["; j += String(d.freq2); j += ',';
+  j += String(d.freq1); j += ','; j += String(d.freq0);
+  j += "],\"fsctrl1\":"; j += String(d.fsctrl1);
+  j += ",\"fsctrl0\":"; j += String(d.fsctrl0);
+  j += ",\"freqest\":"; j += String((int)d.freqest);
+  j += ",\"lqi\":\""; j += hexSeq(&d.lqi, 1);
+  j += "\",\"pktstatus\":\""; j += hexSeq(&d.pktstatus, 1);
+  j += "\",\"iocfg0\":\""; j += hexSeq(&d.iocfg0, 1);
+  j += "\",\"patable0\":\""; j += hexSeq(&d.patable0, 1);
+  j += "\",\"rxbSeries\":\""; j += rxb;
+  j += "\",\"rssiSeries\":\""; j += rssi;
+  j += "\",\"fifoN\":"; j += String(d.fifoN);
+  j += ",\"fifo\":\""; j += hexSeq(d.fifoFirst, d.fifoN);
+  j += "\"}";
+  req->send(200, "application/json", j);
+}
+
+// ---------------------------------------------------------------------------
+// Raw RX accumulation test: POST queues a 5 s ungated window (loop task),
+// GET returns the last result. A healthy CC1101 in OOK marquee mode fills
+// the FIFO with noise bytes; maxRxb==0 while RSSI jumps on keypress means
+// the demodulator is dead.
+// ---------------------------------------------------------------------------
+void WebUi::handleRxRawPost(AsyncWebServerRequest* req) {
+  RadioStatus st;
+  readStatus(st);
+  if (st.captureState == 1) {
+    req->send(409, "application/json",
+              "{\"ok\":false,\"error\":\"stop the capture first\"}");
+    return;
+  }
+  if (st.sweepCont) {
+    req->send(409, "application/json",
+              "{\"ok\":false,\"error\":\"stop the continuous sweep first\"}");
+    return;
+  }
+  if (!enqueueCommand(CMD_RXRAW)) {
+    req->send(503, "application/json",
+              "{\"ok\":false,\"error\":\"command queue full\"}");
+    return;
+  }
+  req->send(200, "application/json",
+            "{\"ok\":true,\"queued\":true,\"windowMs\":5000,"
+            "\"note\":\"press the remote (close range) during the 5 s window\"}");
+}
+
+void WebUi::handleRxRawGet(AsyncWebServerRequest* req) {
+  Cc1101Radio::RawRx d;
+  xSemaphoreTake(g_statusMutex, portMAX_DELAY);
+  d = g_rawRx;
+  xSemaphoreGive(g_statusMutex);
+  char b[8];
+  String j;
+  j += "{\"ok\":"; j += d.valid ? "true" : "false";
+  j += ",\"atMs\":"; j += String((unsigned long)d.atMs);
+  j += ",\"windowMs\":"; j += String((unsigned long)d.durationMs);
+  j += ",\"samples\":"; j += String(d.samples);
+  j += ",\"maxRxb\":"; j += String(d.maxRxb);
+  j += ",\"nonzeroSamples\":"; j += String(d.nonzeroSamples);
+  j += ",\"rssiMin\":"; j += String((int)d.rssiMin);
+  j += ",\"rssiMax\":"; j += String((int)d.rssiMax);
+  j += ",\"marc\":\"0x"; snprintf(b, sizeof(b), "%02X", d.marc); j += b; j += "\"";
+  j += ",\"mdmcfg2\":\"0x"; snprintf(b, sizeof(b), "%02X", d.mdmcfg2); j += b; j += "\"";
+  j += ",\"pktctrl0\":\"0x"; snprintf(b, sizeof(b), "%02X", d.pktctrl0); j += b; j += "\"";
+  j += ",\"rxbSeries\":\"";
+  for (int i = 0; i < 16; i++) {
+    snprintf(b, sizeof(b), "%02X", d.rxbSeries[i]);
+    if (i) j += ' ';
+    j += b;
+  }
+  j += "\",\"rssiSeries\":\"";
+  for (int i = 0; i < 16; i++) {
+    snprintf(b, sizeof(b), "%d", (int)d.rssiSeries[i]);
+    if (i) j += ' ';
+    j += b;
+  }
+  j += "\"}";
+  req->send(200, "application/json", j);
+}
+
+// ---------------------------------------------------------------------------
+// Auto-detect (Modulation x Data-rate) scan
+// ---------------------------------------------------------------------------
+void WebUi::handleRateScanStart(AsyncWebServerRequest* req) {
+  RadioStatus st;
+  readStatus(st);
+  if (st.captureState == 1) {
+    req->send(409, "application/json",
+              "{\"ok\":false,\"error\":\"stop the capture first\"}");
+    return;
+  }
+  xSemaphoreTake(g_statusMutex, portMAX_DELAY);
+  int scanState = g_rateScan.state;
+  xSemaphoreGive(g_statusMutex);
+  if (scanState == 1) {
+    req->send(409, "application/json",
+              "{\"ok\":false,\"error\":\"scan already running\"}");
+    return;
+  }
+
+  bool allMods = true;
+  bool autoApply = true;
+  double dev = 0;  // 0 => keep current deviationKhz
+  if (req->contentLength() > 0 && bodyLen_ > 0) {
+    DynamicJsonDocument doc(128);
+    if (!deserializeJson(doc, bodyBuf_)) {
+      const char* mode = doc["mode"] | "all";
+      if (strcmp(mode, "current") == 0) allMods = false;
+      if (doc.containsKey("autoApply")) autoApply = doc["autoApply"].as<bool>();
+      if (doc.containsKey("dev")) dev = doc["dev"] | 0.0;
+    }
+    bodyLen_ = 0;
+  }
+  uint8_t flags = (allMods ? 0x01 : 0x00) | (autoApply ? 0x02 : 0x00);
+
+  if (!enqueueCommand(CMD_RATE_SCAN, "", 0, 0, 0, 0, flags, dev)) {
+    req->send(503, "application/json",
+              "{\"ok\":false,\"error\":\"command queue full\"}");
+    return;
+  }
+  req->send(200, "application/json", "{\"ok\":true,\"queued\":true}");
+}
+
+void WebUi::handleRateScanCancel(AsyncWebServerRequest* req) {
+  if (!enqueueCommand(CMD_RATE_SCAN_CANCEL)) {
+    req->send(503, "application/json",
+              "{\"ok\":false,\"error\":\"command queue full\"}");
+    return;
+  }
+  req->send(200, "application/json", "{\"ok\":true,\"queued\":true}");
+}
+
+void WebUi::handleRateScanStatus(AsyncWebServerRequest* req) {
+  RateScanStatus sc;
+  xSemaphoreTake(g_statusMutex, portMAX_DELAY);
+  sc = g_rateScan;
+  xSemaphoreGive(g_statusMutex);
+
+  // Build JSON directly so up to 24 scored candidates never overflow a fixed
+  // ArduinoJson buffer.
+  String j;
+  j.reserve(256 + sc.done * 180);
+  j += "{\"state\":";        j += String(sc.state);
+  j += ",\"done\":";         j += String((unsigned)sc.done);
+  j += ",\"total\":";        j += String((unsigned)sc.total);
+  j += ",\"currentMod\":";   j += String((unsigned)sc.currentMod);
+  j += ",\"currentKb\":";    j += String(sc.currentKb, 4);
+  j += ",\"liveRssi\":";     j += String((int)sc.liveRssi);
+  j += ",\"liveBytes\":";    j += String((unsigned)sc.liveBytes);
+  j += ",\"best\":";         j += String((unsigned)sc.best);
+  j += ",\"locked\":";       j += sc.locked ? "true" : "false";
+  j += ",\"autoApplied\":";  j += sc.autoApplied ? "true" : "false";
+  j += ",\"liveBaseline\":"; j += String((int)sc.liveBaseline);
+  j += ",\"liveMarc\":";     j += String((unsigned)sc.liveMarc);
+  j += ",\"liveRxb\":";      j += String((unsigned)sc.liveRxb);
+  j += ",\"liveMdm\":";      j += String((unsigned)sc.liveMdm);
+  j += ",\"results\":[";
+  for (size_t i = 0; i < sc.done && i < Cc1101Radio::MAX_SCAN_ITEMS; i++) {
+    const auto& r = sc.results[i];
+    if (i > 0) j += ',';
+    j += "{\"mod\":";        j += String((unsigned)r.mod);
+    j += ",\"dev\":";        j += String(r.devKhz, 1);
+    j += ",\"rate\":";       j += String(r.drateKb, 4);
+    j += ",\"bytes\":";      j += String((unsigned)r.bytes);
+    j += ",\"peak\":";       j += String((int)r.peakRssi);
+    j += ",\"baseline\":";   j += String((int)r.baseline);
+    j += ",\"score\":";      j += String((unsigned)r.score);
+    j += ",\"repeatPct\":";  j += String((unsigned)r.repeatPct);
+    j += ",\"onesPct\":";    j += String((unsigned)r.onesPct);
+    j += ",\"periodBits\":"; j += String((unsigned)r.periodBits);
+    j += ",\"shortRun\":";   j += String((unsigned)r.shortRun);
+    j += ",\"verdict\":\"";  j += r.verdict; j += '"';
+    j += ",\"hex\":\"";      j += r.hex; j += '"';
+    j += ",\"marc\":";       j += String((unsigned)r.marc);
+    j += ",\"rxb\":";        j += String((unsigned)r.rxb);
+    j += ",\"mdm\":";        j += String((unsigned)r.mdm);
+    j += ",\"resets\":";     j += String((unsigned)r.resets);
+    j += '}';
+  }
+  j += "]}";
+  req->send(200, "application/json", j);
+}
+
+// ---------------------------------------------------------------------------
+// Web-based OTA firmware upload (POST /api/v1/ota, multipart .bin)
+// ---------------------------------------------------------------------------
+void WebUi::handleOtaUpload(AsyncWebServerRequest* req, const String& filename,
+                            size_t index, uint8_t* data, size_t len,
+                            bool final) {
+  if (index == 0) {
+    otaOk_ = false;
+    otaBytes_ = 0;
+    otaErr_[0] = 0;
+    if (authPass_[0] != 0 && !req->authenticate(authUser_, authPass_)) {
+      snprintf(otaErr_, sizeof(otaErr_), "authentication required");
+      return;
+    }
+    // Stop any active radio capture/scan/sweep before writing flash.
+    enqueueCommand(CMD_CAPTURE_CANCEL);
+    enqueueCommand(CMD_RATE_SCAN_CANCEL);
+    enqueueCommand(CMD_SWEEP_CONT_STOP);
+    if (Update.isRunning()) Update.abort();  // recover cleanly from any prior dropped upload
+    Serial.printf("[ota] upload start: %s\n", filename.c_str());
+    if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
+      snprintf(otaErr_, sizeof(otaErr_), "Update.begin failed: %s",
+               Update.errorString());
+      Serial.printf("[ota] %s\n", otaErr_);
+      return;
+    }
+    otaOk_ = true;
+  }
+
+  if (otaOk_ && len > 0) {
+    if (Update.write(data, len) != len) {
+      otaOk_ = false;
+      snprintf(otaErr_, sizeof(otaErr_), "Update.write failed: %s",
+               Update.errorString());
+      Serial.printf("[ota] %s\n", otaErr_);
+      Update.abort();
+      return;
+    }
+    otaBytes_ += len;
+  }
+
+  if (final) {
+    if (otaOk_) {
+      if (Update.end(true)) {
+        Serial.printf("[ota] success: %u bytes written\n", (unsigned)otaBytes_);
+      }
+      else {
+        otaOk_ = false;
+        snprintf(otaErr_, sizeof(otaErr_), "Update.end failed: %s",
+                 Update.errorString());
+        Serial.printf("[ota] %s\n", otaErr_);
+      }
+    }
+  }
+}
+
+void WebUi::handleOtaDone(AsyncWebServerRequest* req) {
+  if (otaOk_ && otaBytes_ > 0) {
+    char resp[128];
+    snprintf(resp, sizeof(resp),
+             "{\"ok\":true,\"bytes\":%u,\"rebooting\":true}",
+             (unsigned)otaBytes_);
+    AsyncWebServerResponse* r =
+        req->beginResponse(200, "application/json", resp);
+    r->addHeader("Connection", "close");
+    req->send(r);
+    scheduleReboot(600);
+  }
+  else {
+    String err = otaErr_[0] ? String(otaErr_) : String("no firmware received");
+    err.replace("\"", "'");
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"" + err + "\"}");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MQTT configuration & Home Assistant discovery (GET/POST /api/v1/mqtt)
+// ---------------------------------------------------------------------------
+void WebUi::handleMqttGet(AsyncWebServerRequest* req) {
+  MqttConfig cfg;
+  MqttBridge::loadConfig(cfg);
+  RadioStatus st;
+  readStatus(st);
+
+  DynamicJsonDocument doc(384);
+  doc["enabled"] = cfg.enabled;
+  doc["host"] = cfg.host;
+  doc["port"] = cfg.port;
+  doc["user"] = cfg.user;
+  doc["hasPass"] = cfg.pass[0] != 0;
+  doc["baseTopic"] = cfg.baseTopic;
+  doc["haPrefix"] = cfg.haPrefix;
+  doc["connected"] = st.mqttConnected;
+  doc["state"] = st.mqttState;
+  String out;
+  serializeJson(doc, out);
+  req->send(200, "application/json", out);
+}
+
+void WebUi::handleMqttSet(AsyncWebServerRequest* req) {
+  DynamicJsonDocument doc(512);
+  if (bodyLen_ == 0 || deserializeJson(doc, bodyBuf_)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"bad JSON\"}");
+    return;
+  }
+  MqttConfig cfg;
+  MqttBridge::loadConfig(cfg);  // preserve existing password if omitted/blank
+
+  cfg.enabled = doc["enabled"] | false;
+  if (doc.containsKey("host")) {
+    strncpy(cfg.host, doc["host"] | "", sizeof(cfg.host) - 1);
+    cfg.host[sizeof(cfg.host) - 1] = 0;
+  }
+  uint16_t port = doc["port"] | 1883;
+  cfg.port = port ? port : 1883;
+  if (doc.containsKey("user")) {
+    strncpy(cfg.user, doc["user"] | "", sizeof(cfg.user) - 1);
+    cfg.user[sizeof(cfg.user) - 1] = 0;
+  }
+  if (doc.containsKey("pass")) {
+    const char* p = doc["pass"] | "";
+    if (p[0] != 0) {
+      strncpy(cfg.pass, p, sizeof(cfg.pass) - 1);
+      cfg.pass[sizeof(cfg.pass) - 1] = 0;
+    }
+    else if (doc["clearPass"] | false) {
+      cfg.pass[0] = 0;
+    }
+  }
+  if (doc.containsKey("baseTopic")) {
+    const char* b = doc["baseTopic"] | "fantxtic";
+    strncpy(cfg.baseTopic, b[0] ? b : "fantxtic", sizeof(cfg.baseTopic) - 1);
+    cfg.baseTopic[sizeof(cfg.baseTopic) - 1] = 0;
+  }
+  if (doc.containsKey("haPrefix")) {
+    const char* h = doc["haPrefix"] | "homeassistant";
+    strncpy(cfg.haPrefix, h[0] ? h : "homeassistant", sizeof(cfg.haPrefix) - 1);
+    cfg.haPrefix[sizeof(cfg.haPrefix) - 1] = 0;
+  }
+
+  if (cfg.enabled && !cfg.host[0]) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"broker host required when enabled\"}");
+    return;
+  }
+  if (!MqttBridge::saveConfig(cfg)) {
+    req->send(500, "application/json",
+              "{\"ok\":false,\"error\":\"NVS write failed\"}");
+    return;
+  }
+  enqueueCommand(CMD_MQTT_RELOAD);
+  req->send(200, "application/json", "{\"ok\":true,\"queued\":true}");
+}
+
+void WebUi::handleMqttRepublish(AsyncWebServerRequest* req) {
+  if (!enqueueCommand(CMD_MQTT_REPUBLISH)) {
+    req->send(503, "application/json",
+              "{\"ok\":false,\"error\":\"command queue full\"}");
+    return;
+  }
+  req->send(200, "application/json", "{\"ok\":true,\"queued\":true}");
+}
+
+// ---------------------------------------------------------------------------
+// Local Alexa (Hue bridge emulation) config & device list
+// ---------------------------------------------------------------------------
+void WebUi::handleAlexaGet(AsyncWebServerRequest* req) {
+  if (!alexa_) {
+    req->send(500, "application/json", "{\"ok\":false}");
+    return;
+  }
+  alexa_->refreshDevices();
+  AlexaBridge::Device devs[AlexaBridge::MAX_DEVICES];
+  size_t n = alexa_->listDevices(devs, AlexaBridge::MAX_DEVICES);
+
+  String j;
+  j.reserve(160 + n * 96);
+  j += "{\"enabled\":";  j += alexa_->enabled() ? "true" : "false";
+  j += ",\"ssdp\":";     j += alexa_->ssdpRunning() ? "true" : "false";
+  j += ",\"devices\":[";
+  for (size_t i = 0; i < n; i++) {
+    if (i > 0) j += ',';
+    j += "{\"id\":";       j += String((unsigned)devs[i].id);
+    j += ",\"name\":\"";   appendJsonEscaped(j, devs[i].name);
+    j += "\",\"room\":\""; appendJsonEscaped(j, devs[i].room);
+    j += "\",\"type\":\""; j += devs[i].isFan ? "fan" : "light";
+    j += "\",\"on\":";     j += devs[i].on ? "true" : "false";
+    j += ",\"bri\":";      j += String((unsigned)devs[i].bri);
+    j += '}';
+  }
+  j += "]}";
+  req->send(200, "application/json", j);
+}
+
+void WebUi::handleAlexaSet(AsyncWebServerRequest* req) {
+  DynamicJsonDocument doc(128);
+  if (bodyLen_ == 0 || deserializeJson(doc, bodyBuf_)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"need JSON {enabled}\"}");
+    return;
+  }
+  bool en = doc["enabled"] | true;
+  if (alexa_) alexa_->setEnabled(en);
+  req->send(200, "application/json", "{\"ok\":true}");
+}
+
+// ---------------------------------------------------------------------------
+// Web Password (HTTP Basic Auth, NVS namespace "auth")
+// ---------------------------------------------------------------------------
+void WebUi::reloadAuth() {
+  strncpy(authUser_, "admin", sizeof(authUser_) - 1);
+  authUser_[sizeof(authUser_) - 1] = 0;
+  authPass_[0] = 0;
+  Preferences prefs;
+  if (prefs.begin("auth", true)) {
+    prefs.getString("user", authUser_, sizeof(authUser_));
+    prefs.getString("pass", authPass_, sizeof(authPass_));
+    prefs.end();
+  }
+  if (!authUser_[0]) strncpy(authUser_, "admin", sizeof(authUser_) - 1);
+  Serial.printf("[auth] web Basic Auth: %s (user=%s)\n",
+                authPass_[0] ? "ENABLED" : "disabled", authUser_);
+}
+
+void WebUi::clearAuthPassword() {
+  Preferences prefs;
+  if (prefs.begin("auth", false)) {
+    prefs.putString("pass", "");
+    prefs.end();
+  }
+  Serial.println("[auth] web password CLEARED (recovery)");
+}
+
+bool WebUi::checkAuth(AsyncWebServerRequest* req) {
+  if (authPass_[0] == 0) return true;
+  if (req->authenticate(authUser_, authPass_)) return true;
+  req->requestAuthentication("Fantxtic");
+  return false;
+}
+
+void WebUi::handleAuthGet(AsyncWebServerRequest* req) {
+  String j = "{\"enabled\":";
+  j += authPass_[0] ? "true" : "false";
+  j += ",\"user\":\"";
+  appendJsonEscaped(j, authUser_);
+  j += "\"}";
+  req->send(200, "application/json", j);
+}
+
+void WebUi::handleAuthSet(AsyncWebServerRequest* req) {
+  DynamicJsonDocument doc(256);
+  if (bodyLen_ == 0 || deserializeJson(doc, bodyBuf_)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"need JSON {user, pass}\"}");
+    return;
+  }
+  const char* u = doc["user"] | "admin";
+  const char* p = doc["pass"] | "";
+  if (strlen(u) >= sizeof(authUser_) || strlen(p) >= sizeof(authPass_)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"user/pass too long\"}");
+    return;
+  }
+  Preferences prefs;
+  if (!prefs.begin("auth", false)) {
+    req->send(500, "application/json",
+              "{\"ok\":false,\"error\":\"NVS write failed\"}");
+    return;
+  }
+  prefs.putString("user", u[0] ? u : "admin");
+  prefs.putString("pass", p);
+  prefs.end();
+  reloadAuth();
+  req->send(200, "application/json", "{\"ok\":true}");
+}
+
+// ---------------------------------------------------------------------------
+// Hardware GPIO Pins (CC1101 SPI + Display toggle, NVS namespace "pins")
+// ---------------------------------------------------------------------------
+void WebUi::handlePinsGet(AsyncWebServerRequest* req) {
+  Cc1101Radio::Pins p;
+  Cc1101Radio::loadPins(p);
+  DynamicJsonDocument doc(256);
+  doc["sck"] = (int)p.sck;
+  doc["miso"] = (int)p.miso;
+  doc["mosi"] = (int)p.mosi;
+  doc["csn"] = (int)p.csn;
+  doc["gdo0"] = (int)p.gdo0;
+  doc["tft"] = p.tftEnabled;
+  doc["tftOverlap"] = Cc1101Radio::pinsOverlapTft(p);
+  String out;
+  serializeJson(doc, out);
+  req->send(200, "application/json", out);
+}
+
+void WebUi::handlePinsSet(AsyncWebServerRequest* req) {
+  DynamicJsonDocument doc(256);
+  if (bodyLen_ == 0 || deserializeJson(doc, bodyBuf_)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"need JSON {sck, miso, mosi, csn, gdo0, tft}\"}");
+    return;
+  }
+  Cc1101Radio::Pins p;
+  Cc1101Radio::loadPins(p);
+  if (doc.containsKey("sck"))  p.sck  = (int8_t)(doc["sck"].as<int>());
+  if (doc.containsKey("miso")) p.miso = (int8_t)(doc["miso"].as<int>());
+  if (doc.containsKey("mosi")) p.mosi = (int8_t)(doc["mosi"].as<int>());
+  if (doc.containsKey("csn"))  p.csn  = (int8_t)(doc["csn"].as<int>());
+  if (doc.containsKey("gdo0")) p.gdo0 = (int8_t)(doc["gdo0"].as<int>());
+  if (doc.containsKey("tft"))  p.tftEnabled = doc["tft"].as<bool>();
+
+  String err;
+  if (!Cc1101Radio::validatePins(p, err)) {
+    err.replace("\"", "'");
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"" + err + "\"}");
+    return;
+  }
+  if (!Cc1101Radio::savePins(p)) {
+    req->send(500, "application/json",
+              "{\"ok\":false,\"error\":\"NVS write failed\"}");
+    return;
+  }
+  AsyncWebServerResponse* r = req->beginResponse(
+      200, "application/json", "{\"ok\":true,\"rebooting\":true}");
+  r->addHeader("Connection", "close");
+  req->send(r);
+  scheduleReboot(600);
+}
+
+// ---------------------------------------------------------------------------
+// Wiring
+// ---------------------------------------------------------------------------
+void WebUi::attach(AsyncWebServer& server, SignalStore& store,
+                   AlexaBridge& alexa) {
+  store_ = &store;
+  alexa_ = &alexa;
+  reloadAuth();
+
+  auto guard = [this](void (WebUi::*fn)(AsyncWebServerRequest*)) {
+    return [this, fn](AsyncWebServerRequest* req) {
+      if (!checkAuth(req)) return;
+      (this->*fn)(req);
+    };
+  };
+
+  server.on("/", HTTP_GET, guard(&WebUi::handleRoot));
+  server.on("/logo.webp", HTTP_GET, [](AsyncWebServerRequest* req) {
+    AsyncWebServerResponse* res =
+        req->beginResponse(200, "image/webp", LOGO_WEBP, LOGO_WEBP_LEN);
+    res->addHeader("Cache-Control", "public, max-age=86400");
+    req->send(res);
+  });
+  server.on("/api/v1/status", HTTP_GET, guard(&WebUi::handleStatus));
+  server.on("/api/v1/rooms", HTTP_GET, guard(&WebUi::handleRoomsGet));
+  server.on("/api/v1/rooms", HTTP_POST, guard(&WebUi::handleRoomAdd),
+            nullptr,
+            [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
+                   size_t, size_t) { stageBody(data, len); });
+  server.on("/api/v1/signals", HTTP_GET, guard(&WebUi::handleSignalsGet));
+  server.on("/api/v1/signals", HTTP_DELETE, guard(&WebUi::handleSignalDelete));
+  server.on("/api/v1/signals/repeats", HTTP_POST, guard(&WebUi::handleSignalRepeats),
+            nullptr,
+            [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
+                   size_t, size_t) { stageBody(data, len); });
+  server.on("/api/v1/signals/rename", HTTP_POST, guard(&WebUi::handleSignalRename),
+            nullptr,
+            [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
+                   size_t, size_t) { stageBody(data, len); });
+  server.on("/api/v1/signals", HTTP_POST, guard(&WebUi::handleSignalImport),
+            nullptr,
+            [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
+                   size_t, size_t) { stageBody(data, len); });
+  server.on("/api/v1/send", HTTP_POST, guard(&WebUi::handleSend),
+            nullptr,
+            [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
+                   size_t, size_t) { stageBody(data, len); });
+  server.on("/api/v1/capture/start", HTTP_POST, guard(&WebUi::handleCaptureStart));
+  server.on("/api/v1/capture/cancel", HTTP_POST, guard(&WebUi::handleCaptureCancel));
+  server.on("/api/v1/capture/save", HTTP_POST, guard(&WebUi::handleCaptureSave),
+            nullptr,
+            [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
+                   size_t, size_t) { stageBody(data, len); });
+  server.on("/api/v1/capture/status", HTTP_GET, guard(&WebUi::handleCaptureStatus));
+  server.on("/api/v1/settings", HTTP_GET, guard(&WebUi::handleSettingsGet));
+  server.on("/api/v1/settings", HTTP_POST, guard(&WebUi::handleSettingsSet),
+            nullptr,
+            [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
+                   size_t, size_t) { stageBody(data, len); });
+  server.on("/api/v1/modulation", HTTP_POST, guard(&WebUi::handleModulationSet),
+            nullptr,
+            [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
+                    size_t, size_t) { stageBody(data, len); });
+  server.on("/api/v1/sweepcont/start", HTTP_POST, guard(&WebUi::handleSweepContStart),
+            nullptr,
+            [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
+                    size_t, size_t) { stageBody(data, len); });
+  server.on("/api/v1/sweepcont/stop", HTTP_POST, guard(&WebUi::handleSweepContStop));
+  server.on("/api/v1/sweep", HTTP_POST, guard(&WebUi::handleSweep),
+            nullptr,
+            [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
+                   size_t, size_t) { stageBody(data, len); });
+  server.on("/api/v1/radiotest", HTTP_POST, guard(&WebUi::handleRadioTest));
+  server.on("/api/v1/ratescan/start", HTTP_POST, guard(&WebUi::handleRateScanStart),
+            nullptr,
+            [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
+                   size_t, size_t) { stageBody(data, len); });
+  server.on("/api/v1/ratescan/cancel", HTTP_POST, guard(&WebUi::handleRateScanCancel));
+  server.on("/api/v1/ratescan/status", HTTP_GET, guard(&WebUi::handleRateScanStatus));
+  server.on("/api/v1/rfdebug", HTTP_POST, guard(&WebUi::handleRfDebugPost));
+  server.on("/api/v1/rfdebug", HTTP_GET, guard(&WebUi::handleRfDebugGet));
+  server.on("/api/v1/rxraw", HTTP_POST, guard(&WebUi::handleRxRawPost));
+  server.on("/api/v1/rxraw", HTTP_GET, guard(&WebUi::handleRxRawGet));
+  server.on("/api/v1/ota", HTTP_POST, guard(&WebUi::handleOtaDone),
+            [this](AsyncWebServerRequest* req, const String& filename,
+                   size_t index, uint8_t* data, size_t len, bool final) {
+              handleOtaUpload(req, filename, index, data, len, final);
+            });
+  server.on("/api/v1/mqtt/republish", HTTP_POST, guard(&WebUi::handleMqttRepublish));
+  server.on("/api/v1/mqtt", HTTP_GET, guard(&WebUi::handleMqttGet));
+  server.on("/api/v1/mqtt", HTTP_POST, guard(&WebUi::handleMqttSet),
+            nullptr,
+            [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
+                   size_t, size_t) { stageBody(data, len); });
+  server.on("/api/v1/alexa", HTTP_GET, guard(&WebUi::handleAlexaGet));
+  server.on("/api/v1/alexa", HTTP_POST, guard(&WebUi::handleAlexaSet),
+            nullptr,
+            [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
+                   size_t, size_t) { stageBody(data, len); });
+  server.on("/api/v1/auth", HTTP_GET, guard(&WebUi::handleAuthGet));
+  server.on("/api/v1/auth", HTTP_POST, guard(&WebUi::handleAuthSet),
+            nullptr,
+            [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
+                   size_t, size_t) { stageBody(data, len); });
+  server.on("/api/v1/pins", HTTP_GET, guard(&WebUi::handlePinsGet));
+  server.on("/api/v1/pins", HTTP_POST, guard(&WebUi::handlePinsSet),
+            nullptr,
+            [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
+                   size_t, size_t) { stageBody(data, len); });
+
+  Serial.println("[web] dashboard at / ; API under /api/v1");
+}
+
+// Body staging helper used by the POST lambdas above.
+inline void WebUi::stageBody(uint8_t* data, size_t len) {
+  bodyLen_ = len < sizeof(bodyBuf_) - 1 ? len : sizeof(bodyBuf_) - 1;
+  memcpy(bodyBuf_, data, bodyLen_);
+  bodyBuf_[bodyLen_] = 0;
+}
