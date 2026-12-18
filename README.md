@@ -65,7 +65,7 @@ pio run -e esp32dev -t upload
 
 1. Power the device. It starts an open access point **Fantxtic-Setup**
    (no password).
-2. Join that AP and open <http://192.168.4.1/cfg>.
+2. Join that AP and open <http://192.168.4.1> (automatically redirects to `/cfg`).
 3. Scan, pick your network, enter the password, Save.
 4. The device keeps the AP alive and connects as a station. Dashboard:
    **http://fantxtic.local** (or the IP shown on the TFT status page).

@@ -235,6 +235,7 @@ button{background:#007bff;color:white;border:none;cursor:pointer;}button:hover{b
 </form>
 <button onclick="fetchNetworks()" style="background:#6c757d">Rescan</button>
 <div id="status"></div>
+<p style="margin:12px 0 0;font-size:.82em"><a href="/?dashboard=1" style="color:#666">Open dashboard directly</a></p>
 </div>
 <footer class="ftr"><a href="https://www.youtube.com/@rubin-tech" target="_blank" rel="noopener">Rubintech 2026</a></footer>
 <script>

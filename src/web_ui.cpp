@@ -63,6 +63,13 @@ bool hexToBytes(const char* hex, uint8_t* out, size_t maxLen, size_t& outLen) {
 // Root dashboard
 // ---------------------------------------------------------------------------
 void WebUi::handleRoot(AsyncWebServerRequest* req) {
+  // When Wi-Fi is not connected yet (first boot / factory reset on the open
+  // setup AP), send http://192.168.4.1/ straight to the Wi-Fi setup page
+  // unless the user explicitly requested /?dashboard=1.
+  if (WiFi.status() != WL_CONNECTED && !req->hasParam("dashboard")) {
+    req->redirect("/cfg");
+    return;
+  }
   static const char PAGE[] PROGMEM = R"rawliteral(<!DOCTYPE html><html><head><title>Fantxtic</title><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" type="image/webp" href="/logo.webp?v=2">
 <style>
 body{font-family:system-ui,sans-serif;background:#111418;color:#e6e6e6;margin:0;padding:16px;max-width:720px;margin:0 auto}
