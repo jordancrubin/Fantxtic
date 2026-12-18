@@ -143,6 +143,11 @@ Re-run provisioning any time at `http://<device-ip>/cfg`.
   baud) to clear only the password without wiping Wi-Fi or saved signals.
 - **Firmware Update (OTA)**: upload `firmware.bin` right from the browser (or
   `curl -F firmware=@.pio/build/esp32dev/firmware.bin http://fantxtic.local/api/v1/ota`).
+- **Factory Reset**: wipe all NVS namespaces (Wi-Fi, signals, rooms, RF/MQTT/Alexa
+  settings, custom GPIO pins, and web password) and reboot into `Fantxtic-Setup`
+  from **Config → Factory Reset**, by holding **BOOT (`GPIO0`) for 20 seconds**
+  (10 s clears only the password; keep holding to 20 s for full wipe), or by
+  sending `factoryreset` over USB Serial (`115200` baud).
 
 <p align="center">
   <img src="assets/screenshot-system.jpg" alt="Hardware GPIO pin mapping, Web Password Basic Auth, and Web OTA" width="680" />
@@ -154,7 +159,7 @@ API (JSON): `/api/v1/status`, `/api/v1/rooms` (GET/POST),
 `/api/v1/capture/{start,cancel,save,status}`, `/api/v1/ratescan/{start,cancel,status}`,
 `/api/v1/settings` (GET/POST), `/api/v1/modulation`, `/api/v1/sweep`,
 `/api/v1/sweepcont/{start,stop}`, `/api/v1/mqtt`, `/api/v1/alexa`,
-`/api/v1/pins`, `/api/v1/auth`, `/api/v1/ota`.
+`/api/v1/pins`, `/api/v1/auth`, `/api/v1/ota`, `/api/v1/factory-reset`.
 
 ## RF sweep (finding the real frequency)
 

@@ -9,6 +9,7 @@ https://www.youtube.com/@rubin-tech
 #include <ESPmDNS.h>
 #include <ESPAsyncWebServer.h>
 #include <Preferences.h>
+#include <nvs_flash.h>
 
 #include "config.h"
 #include "app_state.h"
@@ -63,9 +64,16 @@ bool enqueueCommand(uint8_t cmd, const char* name, uint8_t repeats,
 }
 
 static volatile bool g_rebootPending = false;
+static volatile bool g_factoryResetPending = false;
 static uint32_t g_rebootAtMs = 0;
 
 void scheduleReboot(uint32_t delayMs) {
+  g_rebootAtMs = millis() + delayMs;
+  g_rebootPending = true;
+}
+
+void scheduleFactoryReset(uint32_t delayMs) {
+  g_factoryResetPending = true;
   g_rebootAtMs = millis() + delayMs;
   g_rebootPending = true;
 }
@@ -503,6 +511,7 @@ static void pollButtons() {
   static bool longFired = false;
   static uint32_t bootDownSince = 0;
   static bool bootResetFired = false;
+  static bool bootFactoryFired = false;
 
   uint32_t now = millis();
   bool bootLow = (digitalRead(PIN_BTN_B) == LOW);
@@ -510,6 +519,7 @@ static void pollButtons() {
     if (bootDownSince == 0) {
       bootDownSince = now;
       bootResetFired = false;
+      bootFactoryFired = false;
     }
     else if (!bootResetFired && (uint32_t)(now - bootDownSince) >= 10000) {
       bootResetFired = true;
@@ -517,13 +527,20 @@ static void pollButtons() {
       WebUi::clearAuthPassword();
       g_web.reloadAuth();
       setLastAction(true, "web password cleared");
-      if (g_tftActive) g_disp.showMessage("Password cleared", "web auth disabled");
-      Serial.println("[btn] 10 s BOOT hold -> web password cleared");
+      if (g_tftActive) g_disp.showMessage("Password cleared", "hold 10s: factory wipe");
+      Serial.println("[btn] 10 s BOOT hold -> web password cleared (hold 20 s for factory reset)");
+    }
+    else if (!bootFactoryFired && (uint32_t)(now - bootDownSince) >= 20000) {
+      bootFactoryFired = true;
+      Serial.println("[btn] 20 s BOOT hold -> factory reset");
+      if (g_tftActive) g_disp.showMessage("Factory reset", "erasing settings...");
+      scheduleFactoryReset(300);
     }
   }
   else {
     bootDownSince = 0;
     bootResetFired = false;
+    bootFactoryFired = false;
   }
 
   uint8_t raw = (digitalRead(PIN_BTN_A) == LOW || bootLow) ? LOW : HIGH;
@@ -578,6 +595,10 @@ static void pollSerial() {
           Cc1101Radio::savePins(def);
           Serial.println("[serial] CC1101 pins reset to defaults — rebooting...");
           scheduleReboot(300);
+        }
+        else if (strcasecmp(line, "factoryreset") == 0) {
+          Serial.println("[serial] factory reset requested — erasing NVS and rebooting...");
+          scheduleFactoryReset(300);
         }
         pos = 0;
       }
@@ -656,6 +677,17 @@ void setup() {
 
 void loop() {
   if (g_rebootPending && (int32_t)(millis() - g_rebootAtMs) >= 0) {
+    if (g_factoryResetPending) {
+      Serial.println("[reset] factory reset: erasing all NVS namespaces...");
+      if (g_tftActive) g_disp.showMessage("Factory reset", "rebooting...");
+      WiFi.disconnect(true, true);
+      delay(50);
+      nvs_flash_deinit();
+      nvs_flash_erase();
+      nvs_flash_init();
+      delay(50);
+      ESP.restart();
+    }
     Serial.println("[ota] rebooting into new firmware...");
     delay(50);
     ESP.restart();

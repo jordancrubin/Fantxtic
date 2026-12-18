@@ -47,6 +47,7 @@ https://www.youtube.com/@rubin-tech
 //   POST   /api/v1/auth             {"user","pass"} (empty pass disables auth)
 //   GET    /api/v1/pins             CC1101 SPI GPIO pin mapping + TFT toggle
 //   POST   /api/v1/pins             validate, save to NVS, and reboot
+//   POST   /api/v1/factory-reset    {"confirm":true} -> erase all NVS + reboot
 //
 // Radio-affecting endpoints only ENQUEUE commands (g_cmdQueue); loop() owns
 // the CC1101 and executes them on core 1.
@@ -116,4 +117,5 @@ private:
   void handleAuthSet(AsyncWebServerRequest* req);
   void handlePinsGet(AsyncWebServerRequest* req);
   void handlePinsSet(AsyncWebServerRequest* req);
+  void handleFactoryReset(AsyncWebServerRequest* req);
 };

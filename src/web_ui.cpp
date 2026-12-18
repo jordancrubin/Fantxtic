@@ -292,6 +292,14 @@ label{font-size:.9em;color:#c3cad4}
   <div id="otaBar" style="height:100%;width:0%;background:#22c55e;transition:width .15s"></div>
  </div>
 </div>
+
+<div class="card" style="border-color:#7f1d1d"><h2 style="color:#fca5a5">Factory Reset</h2>
+ <div class="sub">Erase <b>all</b> saved Wi-Fi credentials, RF signals, rooms, RF/MQTT/Alexa settings, custom GPIO pins, and web password, then reboot into the open <b>Fantxtic-Setup</b> access point.</div>
+ <div class="row">
+  <button class="red" onclick="factoryReset()">Factory Reset Device</button>
+ </div>
+ <div class="sub" style="margin-top:8px;margin-bottom:0"><b>Hardware fallback:</b> Hold the ESP32 <b>BOOT</b> button (<code>GPIO0</code>) for <b>20 seconds</b> (10 s clears password; keep holding to 20 s to wipe everything), or send <code>factoryreset</code> over USB Serial (115200 baud).</div>
+</div>
 </div>
 
 <div id="log"></div>
@@ -1019,6 +1027,15 @@ function saveAuth(disable){
     loadAuth();
    }
    else log('Password update failed: '+(r.error||''));
+  });
+}
+function factoryReset(){
+ if(!confirm('Factory reset Fantxtic? This will erase ALL Wi-Fi settings, saved signals, rooms, MQTT/Alexa config, GPIO pins, and web password.'))return;
+ if(!confirm('Are you sure? The device will reboot into the open Fantxtic-Setup Wi-Fi AP.'))return;
+ api('/api/v1/factory-reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true})})
+  .then(r=>{
+   if(r.ok)log('Factory reset started — device is wiping NVS and rebooting into Fantxtic-Setup AP.');
+   else log('Factory reset failed: '+(r.error||''));
   });
 }
 function showTab(t){
@@ -2165,6 +2182,21 @@ void WebUi::handlePinsSet(AsyncWebServerRequest* req) {
   scheduleReboot(600);
 }
 
+void WebUi::handleFactoryReset(AsyncWebServerRequest* req) {
+  DynamicJsonDocument doc(96);
+  if (bodyLen_ == 0 || deserializeJson(doc, bodyBuf_) ||
+      !(doc["confirm"] | false)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"need JSON {confirm:true}\"}");
+    return;
+  }
+  AsyncWebServerResponse* r = req->beginResponse(
+      200, "application/json", "{\"ok\":true,\"rebooting\":true}");
+  r->addHeader("Connection", "close");
+  req->send(r);
+  scheduleFactoryReset(600);
+}
+
 // ---------------------------------------------------------------------------
 // Wiring
 // ---------------------------------------------------------------------------
@@ -2271,6 +2303,10 @@ void WebUi::attach(AsyncWebServer& server, SignalStore& store,
                    size_t, size_t) { stageBody(data, len); });
   server.on("/api/v1/pins", HTTP_GET, guard(&WebUi::handlePinsGet));
   server.on("/api/v1/pins", HTTP_POST, guard(&WebUi::handlePinsSet),
+            nullptr,
+            [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
+                   size_t, size_t) { stageBody(data, len); });
+  server.on("/api/v1/factory-reset", HTTP_POST, guard(&WebUi::handleFactoryReset),
             nullptr,
             [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
                    size_t, size_t) { stageBody(data, len); });

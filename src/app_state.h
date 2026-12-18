@@ -137,3 +137,4 @@ bool enqueueCommand(uint8_t cmd, const char* name = "", uint8_t repeats = 0,
                     double deviationKhz = 0, const char* room = "");
 void readStatus(RadioStatus& out);
 void scheduleReboot(uint32_t delayMs = 600);
+void scheduleFactoryReset(uint32_t delayMs = 600);
