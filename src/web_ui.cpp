@@ -842,8 +842,9 @@ async function refreshScan(){
    const tr=document.createElement('tr');
    const isBest=(i===d.best&&r.score>=50);
    if(isBest)tr.style.background='#0f291e';
-   const vColor=r.verdict==='LOCKED'?'#22c55e':r.verdict==='weak'?'#f59e0b':'#8a93a0';
-   const vText=esc(r.verdict)+(r.periodBits?' '+r.periodBits+'b':'');
+   const vLabel=(r.verdict==='LOCKED')?(isBest?'LOCKED':'valid'):r.verdict;
+   const vColor=isBest?'#22c55e':vLabel==='valid'?'#93c5fd':r.verdict==='weak'?'#f59e0b':'#8a93a0';
+   const vText=esc(vLabel)+(r.periodBits?' '+r.periodBits+'b':'');
    tr.innerHTML='<td>'+modLabel(r.mod)+'</td>'
     +'<td>'+r.rate.toFixed(1)+(isBest?' \u2605':'')+'</td>'
     +'<td style="font-weight:700;color:'+vColor+'">'+r.score+'</td>'
