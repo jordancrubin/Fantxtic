@@ -15,6 +15,7 @@ https://www.youtube.com/@rubin-tech
 #include <Update.h>
 #include <esp_ota_ops.h>
 #include <cctype>
+#include <memory>
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1463,10 +1464,10 @@ static void appendAppliancesJson(String& out, const ApplianceInfo* apps, int n) 
 }
 
 void WebUi::handleAppliancesGet(AsyncWebServerRequest* req) {
-  ApplianceInfo apps[SIG_MAX_APPLIANCES];
-  int na = store_->listAppliances(apps, SIG_MAX_APPLIANCES);
+  std::unique_ptr<ApplianceInfo[]> apps(new ApplianceInfo[SIG_MAX_APPLIANCES]);
+  int na = store_->listAppliances(apps.get(), SIG_MAX_APPLIANCES);
   String j = "{\"appliances\":";
-  appendAppliancesJson(j, apps, na);
+  appendAppliancesJson(j, apps.get(), na);
   j += '}';
   req->send(200, "application/json", j);
 }
@@ -1505,10 +1506,10 @@ void WebUi::handleApplianceSave(AsyncWebServerRequest* req) {
               "{\"ok\":false,\"error\":\"appliance store full or write failed\"}");
     return;
   }
-  ApplianceInfo apps[SIG_MAX_APPLIANCES];
-  int na = store_->listAppliances(apps, SIG_MAX_APPLIANCES);
+  std::unique_ptr<ApplianceInfo[]> apps(new ApplianceInfo[SIG_MAX_APPLIANCES]);
+  int na = store_->listAppliances(apps.get(), SIG_MAX_APPLIANCES);
   String j = "{\"ok\":true,\"appliances\":";
-  appendAppliancesJson(j, apps, na);
+  appendAppliancesJson(j, apps.get(), na);
   j += '}';
   req->send(200, "application/json", j);
 }
@@ -1580,11 +1581,11 @@ void WebUi::handleSignalsGet(AsyncWebServerRequest* req) {
   char rooms[SIG_MAX_ROOMS][SIG_MAX_ROOM + 1];
   int nr = store_->listRooms(rooms, SIG_MAX_ROOMS);
 
-  ApplianceInfo apps[SIG_MAX_APPLIANCES];
-  int na = store_->listAppliances(apps, SIG_MAX_APPLIANCES);
+  std::unique_ptr<ApplianceInfo[]> apps(new ApplianceInfo[SIG_MAX_APPLIANCES]);
+  int na = store_->listAppliances(apps.get(), SIG_MAX_APPLIANCES);
 
-  SignalInfo infos[SIG_MAX_COUNT];
-  int n = store_->list(infos, SIG_MAX_COUNT);
+  std::unique_ptr<SignalInfo[]> infos(new SignalInfo[SIG_MAX_COUNT]);
+  int n = store_->list(infos.get(), SIG_MAX_COUNT);
 
   String j;
   j.reserve(384 + na * 96 + n * 300);
@@ -1594,7 +1595,7 @@ void WebUi::handleSignalsGet(AsyncWebServerRequest* req) {
     j += '"'; appendJsonEscaped(j, rooms[i]); j += '"';
   }
   j += "],\"appliances\":";
-  appendAppliancesJson(j, apps, na);
+  appendAppliancesJson(j, apps.get(), na);
   j += ",\"signals\":[";
   uint8_t data[RF_MAX_PACKET_LEN];
   char hexBuf[RF_MAX_PACKET_LEN * 2 + 1];

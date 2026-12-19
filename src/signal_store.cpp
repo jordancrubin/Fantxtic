@@ -284,10 +284,16 @@ int SignalStore::listRooms(char out[][SIG_MAX_ROOM + 1], int max) const {
     s_prefs.getString(key, m, sizeof(m));
     if (m[0]) pushUnique(m);
   }
-  ApplianceInfo apps[SIG_MAX_APPLIANCES];
-  int ac = listAppliances(apps, SIG_MAX_APPLIANCES);
-  for (int i = 0; i < ac && n < max; i++) {
-    if (apps[i].room[0]) pushUnique(apps[i].room);
+  uint8_t ac = s_appPrefs.getUChar("count", 0);
+  if (ac > SIG_MAX_APPLIANCES) ac = SIG_MAX_APPLIANCES;
+  for (int i = 0; i < (int)ac && n < max; i++) {
+    char key[8];
+    ApplianceInfo tmp;
+    snprintf(key, sizeof(key), "p%d", i);
+    if (s_appPrefs.getBytes(key, &tmp, sizeof(tmp)) == sizeof(tmp)) {
+      tmp.room[SIG_MAX_ROOM] = 0;
+      if (tmp.room[0]) pushUnique(tmp.room);
+    }
   }
 
   if (n == 0) pushUnique(SIG_DEFAULT_ROOM);
@@ -344,12 +350,19 @@ bool SignalStore::removeRoom(const char* room) {
     }
   }
 
-  // Remove all appliances in this room.
-  ApplianceInfo apps[SIG_MAX_APPLIANCES];
-  int ac = listAppliances(apps, SIG_MAX_APPLIANCES);
-  for (int i = ac - 1; i >= 0; i--) {
-    if (strcmp(apps[i].room, room) == 0) {
-      removeAppliance(apps[i].room, apps[i].name, false);
+  // Remove all appliances in this room (iterate backward as slots shift).
+  uint8_t ac = s_appPrefs.getUChar("count", 0);
+  if (ac > SIG_MAX_APPLIANCES) ac = SIG_MAX_APPLIANCES;
+  for (int i = (int)ac - 1; i >= 0; i--) {
+    char key[8];
+    ApplianceInfo tmp;
+    snprintf(key, sizeof(key), "p%d", i);
+    if (s_appPrefs.getBytes(key, &tmp, sizeof(tmp)) == sizeof(tmp)) {
+      tmp.room[SIG_MAX_ROOM] = 0;
+      tmp.name[SIG_MAX_APPLIANCE] = 0;
+      if (strcmp(tmp.room, room) == 0) {
+        removeAppliance(tmp.room, tmp.name, false);
+      }
     }
   }
 
