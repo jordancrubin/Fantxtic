@@ -107,9 +107,12 @@ input,select{background:#0f1319;border:1px solid #2a313c;color:#e6e6e6;border-ra
 .nav-btn{background:#1b2027;border:1px solid #2a313c;color:#9fb3c8;border-radius:8px;padding:8px 18px;font-size:.92em;font-weight:600;cursor:pointer}
 .nav-btn:hover{background:#242b35;color:#e6e6e6}
 .nav-btn.active{background:#2563eb;border-color:#2563eb;color:#fff}
-.room-hdr td{background:#141920;color:#9fb3c8;font-weight:700;font-size:.82em;text-transform:uppercase;letter-spacing:.05em;padding:6px 8px}
-.app-hdr td{background:#161d27;color:#cbd5e1;font-size:.84em;padding:6px 8px;border-bottom:1px solid #2a313c}
+.room-hdr td{background:#111722;color:#cbd5e1;font-weight:700;font-size:.82em;text-transform:uppercase;letter-spacing:.06em;padding:7px 10px;border-top:2px solid #334155;border-bottom:1px solid #2a313c}
+.room-gap td{height:14px;padding:0;border:none;background:transparent}
+.app-gap td{height:8px;padding:0;border:none;background:transparent}
+.app-hdr td{background:#161d27;color:#cbd5e1;font-size:.84em;padding:6px 10px;border-top:1px solid #2a313c;border-bottom:1px solid #2a313c}
 .app-hdr.active td{background:#132338;border-left:3px solid #2563eb}
+.sig-indent td:first-child{padding-left:20px}
 .app-link{background:none;border:none;color:#93c5fd;font-weight:700;padding:0;cursor:pointer;font-size:1em;text-align:left}
 .app-link:hover{color:#bfdbfe;text-decoration:underline;background:none}
 .tab.danger{color:#fca5a5;border-color:#7f1d1d}
@@ -762,8 +765,9 @@ function renderSignals(force){
   tb.innerHTML='<tr><td colspan="4" style="color:#8a93a0">No appliances or buttons in '+(activeRoomTab==='All'?'any room':esc(activeRoomTab))+' yet.</td></tr>';
   return;
  }
- const appendSigRow=(s)=>{
+ const appendSigRow=(s,indented)=>{
   const tr=document.createElement('tr');
+  if(indented)tr.className='sig-indent';
   const safeN=esc(s.name).replace(/'/g,"\\u0027");
   const safeR=esc(s.room||'Lab').replace(/'/g,"\\u0027");
   const qa=s.hex?analyzeSignalHex(s.hex):{frames:[],bestCount:0};
@@ -778,20 +782,23 @@ function renderSignals(force){
    +'<button class="red" onclick="delSig(\''+safeN+'\',\''+safeR+'\')">Delete</button></td>';
   tb.appendChild(tr);
  };
+ const appendGap=(cls)=>{const g=document.createElement('tr');g.className=cls;g.innerHTML='<td colspan="4"></td>';tb.appendChild(g);};
  const roomsOrder=activeRoomTab==='All'
   ?[...new Set([...visApps.map(a=>a.room||'Lab'),...list.map(s=>s.room||'Lab')])]
   :[activeRoomTab];
- roomsOrder.forEach(rm=>{
+ roomsOrder.forEach((rm,rIdx)=>{
   const group=list.filter(s=>(s.room||'Lab')===rm);
   const rApps=appsInRoom(rm);
   if(activeRoomTab==='All'){
+   if(rIdx>0)appendGap('room-gap');
    const hr=document.createElement('tr');hr.className='room-hdr';
    hr.innerHTML='<td colspan="4">'+esc(rm)+' ('+group.length+')</td>';
    tb.appendChild(hr);
   }
   const appNames=[...rApps.map(a=>a.name)];
   group.forEach(s=>{if(s.appliance&&!appNames.includes(s.appliance))appNames.push(s.appliance);});
-  appNames.forEach(an=>{
+  appNames.forEach((an,aIdx)=>{
+   if(aIdx>0)appendGap('app-gap');
    const appObj=findApp(rm,an);
    const aSigs=group.filter(s=>(s.appliance||'')===an);
    const safeR=esc(rm).replace(/'/g,"\\u0027");
@@ -807,16 +814,17 @@ function renderSignals(force){
     +(appObj?'<button class="ico-btn" style="color:#fca5a5" title="Delete appliance" onclick="deleteAppliance(\''+safeR+'\',\''+safeA+'\')">\u00d7</button>':'')
     +'</div></div></td>';
    tb.appendChild(ah);
-   aSigs.forEach(appendSigRow);
+   aSigs.forEach(s=>appendSigRow(s,true));
   });
   const ungrouped=group.filter(s=>!(s.appliance||''));
   if(ungrouped.length){
    if(appNames.length){
+    appendGap('app-gap');
     const gh=document.createElement('tr');gh.className='app-hdr';
     gh.innerHTML='<td colspan="4" style="color:#8a93a0">Unassigned buttons ('+ungrouped.length+')</td>';
     tb.appendChild(gh);
    }
-   ungrouped.forEach(appendSigRow);
+   ungrouped.forEach(s=>appendSigRow(s,appNames.length>0));
   }
  });
 }
