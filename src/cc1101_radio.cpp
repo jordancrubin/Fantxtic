@@ -860,15 +860,29 @@ void Cc1101Radio::scoreScanBuffer(const uint8_t* buf, size_t len,
   // Combined score (0..100):
   //   - Up to 80 pts from chance-corrected repeatability (kappa)
   //   - Up to 20 pts rate-fit bonus ONLY when repeatPct >= 35% (so random
-  //     noise can never earn the bonus), preferring rates where the shortest
-  //     pulse is 1-2 bits rather than heavily oversampled.
+  //     noise can never earn the bonus).
+  //     * OOK/ASK (raw FIFO envelope sampling, no symbol clock): 3-4 samples
+  //       per shortest pulse (shortRun 3..4) is the capture/replay sweet spot
+  //       (crisp pulse widths, low jitter, 3-4 frames fit in 180 B). 1-bit
+  //       pulses are undersampled (high edge jitter); >=6 wastes buffer.
+  //     * 2-FSK/GFSK (hardware symbol clock): 1-2 bits per shortest run is
+  //       the true symbol rate.
   float scoreF = kappaBest * 80.0f;
   if (repeatPct >= 35) {
-    if (shortRun == 1)      scoreF += 20.0f;
-    else if (shortRun == 2) scoreF += 16.0f;
-    else if (shortRun == 3) scoreF += 10.0f;
-    else if (shortRun == 4) scoreF += 6.0f;
-    else                    scoreF += 2.0f;
+    if (bestLag < 40) {
+      // Short lag (<40 bits) is usually a single repeated symbol, not a full frame.
+      scoreF += 2.0f;
+    }
+    else if (out.mod == 0) {
+      if (shortRun == 3 || shortRun == 4)      scoreF += 20.0f;
+      else if (shortRun == 2 || shortRun == 5) scoreF += 10.0f;
+      else                                     scoreF += 2.0f;
+    }
+    else {
+      if (shortRun == 1 || shortRun == 2) scoreF += 20.0f;
+      else if (shortRun == 3)             scoreF += 10.0f;
+      else                                scoreF += 4.0f;
+    }
   }
   int scoreI = (int)(scoreF + 0.5f);
   if (scoreI < 0) scoreI = 0;
