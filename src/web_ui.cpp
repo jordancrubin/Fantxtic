@@ -173,7 +173,8 @@ label{font-size:.9em;color:#c3cad4}
  </div>
  <div class="row" id="saveRow" style="display:none;margin-top:10px">
   <input id="capName" placeholder="button name (e.g. fan power)" maxlength="16" style="min-width:190px">
-  <button class="green" onclick="saveCapture()">Save button</button>
+  <button class="green" id="btnSaveCap" onclick="saveCapture()">Save button</button>
+  <span id="saveHint" style="display:none;font-size:.8em;color:#f59e0b"></span>
   <span class="badge" id="capVerify"></span>
  </div>
  <div id="capHex" style="display:none;margin-top:8px;font-family:monospace;font-size:.8em;color:#9fb3c8;background:#0f1319;border:1px solid #2a313c;border-radius:6px;padding:8px;word-break:break-all;line-height:1.5"></div>
@@ -512,6 +513,22 @@ function syncApplianceControls(){
   }
   else{
    rfBadge.style.display='none';
+  }
+ }
+ const sb=document.getElementById('btnSaveCap');
+ const sh=document.getElementById('saveHint');
+ const canSave=!!(selectedRoom&&selectedApp);
+ if(sb){
+  sb.disabled=!canSave;
+  sb.title=canSave?'Save button into "'+selectedRoom+' / '+selectedApp+'"':'Select or add a Room and Appliance to save';
+ }
+ if(sh){
+  if(!canSave){
+   sh.style.display='';
+   sh.textContent=!selectedRoom?'Add a Room & Appliance to save':'Select or add an Appliance to save';
+  }
+  else{
+   sh.style.display='none';
   }
  }
 }
@@ -904,7 +921,7 @@ function saveCapture(){
  const n=document.getElementById('capName').value.trim();
  const rm=document.getElementById('capRoom').value||selectedRoom||'';
  const app=document.getElementById('capApp').value||selectedApp||'';
- if(!rm){log('Add a room first before saving.');return;}
+ if(!rm||!app){log('Select or add a Room and Appliance first before saving.');return;}
  if(!n){log('Enter a button name first.');return;}
  if(rm==='__add__'){promptAddRoom(document.getElementById('capRoom'));return;}
  if(app==='__add__'){promptAddAppliance(document.getElementById('capApp'));return;}
