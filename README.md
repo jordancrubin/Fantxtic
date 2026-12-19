@@ -57,6 +57,10 @@ external pull-up). Either works.
 
 ## Build & flash
 
+Download pre-built binaries from **GitHub Releases** (`fantxtic-*-merged.bin`
+for first-time USB flashing at `0x0` via `esptool.py`, or `fantxtic-*-ota.bin`
+for **Config → Firmware Update (OTA)**), or build from source with PlatformIO:
+
 ```bash
 pio run -e esp32dev -t upload
 ```
@@ -82,27 +86,28 @@ Re-run provisioning any time at `http://<device-ip>/cfg`.
   <img src="assets/screenshot-dashboard.png" alt="Fantxtic Device Capture dashboard" width="680" />
 </p>
 
-- **Capture**: choose a **Room** (add or delete rooms anytime) and an
+- **Capture**: choose a **Room** (add or delete rooms down to zero) and an
   **Appliance** (e.g. *Ceiling Fan/Light* — creating an appliance snapshots the
   current frequency, baud rate, and modulation; clicking an appliance later
   auto-tunes the CC1101 back to its saved RF settings), press *Start* (or
   long-press the optional TFT button), press a button on your remote, verify
   the stacked repeating frames (3× exact-frame verification), and *Save button*
-  (≤16 chars, `A-Za-z0-9 _-`).
+  (≤16 chars, `A-Za-z0-9 _-`). You can capture freely anytime; *Save button*
+  enables once both a Room and Appliance are selected.
 
 <p align="center">
   <img src="assets/screenshot-capture.png" alt="Live RF capture with RSSI gate and CC1101 diagnostics" width="680" />
 </p>
 
-- **Signals**: grouped/filterable by room (`Lab` default + custom rooms, with
-  one-click room delete) and by **Appliance** (clickable headers showing each
-  appliance's stored RF settings — clicking tunes the radio to capture more
-  buttons, and replaying any button auto-tunes the CC1101 to its appliance's
-  frequency, baud rate, and modulation), with inline renaming (`✎`), inline
-  editable repeat count, **Send**, **Inspect** (modal with room/appliance/name
-  editing, auto-decoded PWM frames, full raw hex, and Copy Hex; signals with
-  fewer than 3 identical frames are flagged in red), **Delete**, and **Import**
-  (paste raw hex to store a button in any room/appliance).
+- **Signals**: grouped/filterable by **Room** and **Appliance** (clickable
+  headers showing each appliance's stored RF settings — clicking tunes the
+  radio to capture more buttons, and replaying any button auto-tunes the CC1101
+  to its appliance's frequency, baud rate, and modulation), with inline
+  renaming (`✎`), inline editable repeat count, **Send**, **Inspect** (modal
+  with room/appliance/name editing, auto-decoded PWM frames, full raw hex, and
+  Copy Hex; signals with fewer than 3 identical frames are flagged in red),
+  **Delete**, and **Import** (paste raw hex to store a button in any
+  room/appliance).
 
 <p align="center">
   <img src="assets/screenshot-inspect.png" alt="Signal Inspect modal with 3x decoded frame verification, raw hex, and rename/room controls" width="680" />
@@ -205,7 +210,8 @@ max 240 bins per sweep, ~2 ms per step. RSSI-only — it shows energy, not decod
   single burst).
 - Replay sends the captured burst a configurable number of times (default `1`,
   editable per signal) with ~8 ms gaps.
-- Storage: NVS namespace `signals` (up to 36 signals across up to 12 rooms),
+- Storage: NVS namespaces `signals` (up to 36 buttons across up to 12 rooms),
+  `appliances` (up to 24 appliances with saved freq/rate/mod/dev profiles),
   RF settings in `rf`, Wi-Fi credentials in `wifi`, MQTT in `mqtt`, local
   Alexa toggle in `alexa`, Basic Auth in `auth`, and GPIO pin mapping in `pins`.
 
