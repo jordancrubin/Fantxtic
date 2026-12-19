@@ -302,7 +302,10 @@ function connectWifi(){
 }
 window.onload=fetchNetworks;
 </script></body></html>)rawliteral";
-  req->send(200, "text/html; charset=utf-8", PAGE);
+  AsyncWebServerResponse* res = req->beginResponse(
+      200, "text/html; charset=utf-8",
+      reinterpret_cast<const uint8_t*>(PAGE), sizeof(PAGE) - 1);
+  req->send(res);
 }
 
 // ---------------------------------------------------------------------------

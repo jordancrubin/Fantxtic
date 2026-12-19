@@ -146,11 +146,16 @@ label{font-size:.9em;color:#c3cad4}
 
 <div id="tabCapture">
 <div class="card"><h2>Capture</h2>
- <div class="row" style="margin-bottom:10px">
-  <label style="font-size:.82em;color:#9fb3c8">Room</label>
+ <div class="row" style="margin-bottom:8px">
+  <label style="font-size:.82em;color:#9fb3c8;min-width:66px">Room</label>
   <select id="capRoom" onchange="onRoomSelect(this)" title="Room"></select>
-  <label style="font-size:.82em;color:#9fb3c8">Appliance</label>
+  <button class="gray" style="padding:6px 10px;font-size:.82em" onclick="promptAddRoom(document.getElementById('capRoom'))">+ Add Room</button>
+  <button class="red" id="btnDelRoom" style="display:none;padding:6px 10px;font-size:.82em" onclick="deleteRoom(selectedRoom)" title="Delete selected room">Delete Room</button>
+ </div>
+ <div class="row" style="margin-bottom:10px">
+  <label style="font-size:.82em;color:#9fb3c8;min-width:66px">Appliance</label>
   <select id="capApp" onchange="onAppSelect(this)" title="Appliance (stores frequency, baud rate, modulation)"></select>
+  <button class="gray" style="padding:6px 10px;font-size:.82em" onclick="promptAddAppliance(document.getElementById('capApp'))">+ Add Appliance</button>
   <span class="badge" id="capAppRf" style="display:none;color:#93c5fd;border-color:#1e3a8a"></span>
  </div>
  <div class="row">
@@ -458,6 +463,10 @@ function syncRoomControls(){
   ab.className='tab';ab.textContent='+ Add room';
   ab.onclick=()=>promptAddRoom(null);
   tabs.appendChild(ab);
+  const apb=document.createElement('button');
+  apb.className='tab';apb.textContent='+ Add appliance';
+  apb.onclick=()=>promptAddAppliance(null);
+  tabs.appendChild(apb);
   if(activeRoomTab!=='All'&&allRooms.length>1){
    const db=document.createElement('button');
    db.className='tab danger';
@@ -466,6 +475,8 @@ function syncRoomControls(){
    tabs.appendChild(db);
   }
  }
+ const drb=document.getElementById('btnDelRoom');
+ if(drb)drb.style.display=(allRooms.length>1)?'':'none';
 }
 function syncApplianceControls(){
  const ra=appsInRoom(selectedRoom);
@@ -1290,7 +1301,10 @@ setInterval(refreshSignals,5000);
 setInterval(refreshScan,1000);
 refreshScan();
 </script></body></html>)rawliteral";
-  req->send(200, "text/html; charset=utf-8", PAGE);
+  AsyncWebServerResponse* res = req->beginResponse(
+      200, "text/html; charset=utf-8",
+      reinterpret_cast<const uint8_t*>(PAGE), sizeof(PAGE) - 1);
+  req->send(res);
 }
 
 // ---------------------------------------------------------------------------

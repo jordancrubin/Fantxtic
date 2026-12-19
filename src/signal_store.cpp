@@ -77,7 +77,9 @@ int SignalStore::list(SignalInfo* out, int max) const {
 
     out[i].appliance[0] = 0;
     snprintf(key, sizeof(key), "a%d", i);
-    s_prefs.getString(key, out[i].appliance, sizeof(out[i].appliance));
+    if (s_prefs.isKey(key)) {
+      s_prefs.getString(key, out[i].appliance, sizeof(out[i].appliance));
+    }
 
     snprintf(key, sizeof(key), "d%d", i);
     out[i].len = s_prefs.getBytesLength(key);
@@ -103,7 +105,9 @@ bool SignalStore::get(const char* name, uint8_t* data, size_t maxLen,
   if (outAppliance && outApplianceSize > 0) {
     outAppliance[0] = 0;
     snprintf(key, sizeof(key), "a%d", slot);
-    s_prefs.getString(key, outAppliance, outApplianceSize);
+    if (s_prefs.isKey(key)) {
+      s_prefs.getString(key, outAppliance, outApplianceSize);
+    }
   }
   return true;
 }
