@@ -29,16 +29,47 @@ uint32_t  g_scanDoneMs  = 0;
 void cacheScanResults(int16_t n) {
   g_scanCount = 0;
   if (n > 0) {
-    int keep = n < SCAN_MAX ? n : SCAN_MAX;
-    for (int i = 0; i < keep; i++) {
+    for (int i = 0; i < n; i++) {
       String s = WiFi.SSID(i);
       int l = s.length() > 32 ? 32 : s.length();
-      memcpy(g_rateScan[i].ssid, s.c_str(), l);
-      g_rateScan[i].ssid[l] = 0;
-      g_rateScan[i].rssi = WiFi.RSSI(i);
-      g_rateScan[i].ch   = WiFi.channel(i);
+      if (l == 0) continue;  // skip hidden / mesh-backhaul BSSIDs
+      char name[33];
+      memcpy(name, s.c_str(), l);
+      name[l] = 0;
+      int8_t rssi = WiFi.RSSI(i);
+      uint8_t ch  = WiFi.channel(i);
+
+      // Deduplicate multi-AP / mesh SSIDs, keeping the strongest signal.
+      int dup = -1;
+      for (int j = 0; j < g_scanCount; j++) {
+        if (strcmp(g_rateScan[j].ssid, name) == 0) {
+          dup = j;
+          break;
+        }
+      }
+      if (dup >= 0) {
+        if (rssi > g_rateScan[dup].rssi) {
+          g_rateScan[dup].rssi = rssi;
+          g_rateScan[dup].ch   = ch;
+        }
+      }
+      else if (g_scanCount < SCAN_MAX) {
+        memcpy(g_rateScan[g_scanCount].ssid, name, l + 1);
+        g_rateScan[g_scanCount].rssi = rssi;
+        g_rateScan[g_scanCount].ch   = ch;
+        g_scanCount++;
+      }
     }
-    g_scanCount = keep;
+    // Sort strongest RSSI first.
+    for (int i = 1; i < g_scanCount; i++) {
+      ScanEntry cur = g_rateScan[i];
+      int j = i - 1;
+      while (j >= 0 && g_rateScan[j].rssi < cur.rssi) {
+        g_rateScan[j + 1] = g_rateScan[j];
+        j--;
+      }
+      g_rateScan[j + 1] = cur;
+    }
   }
   g_scanDoneMs  = millis();
   g_scanEverRun = true;
@@ -219,7 +250,7 @@ void WifiSetup::handleStatus(AsyncWebServerRequest* req) {
 void WifiSetup::handleCfgPage(AsyncWebServerRequest* req) {
   // Built-in setup page: scan dropdown + password + connect + status poll.
   // No external assets.
-  static const char PAGE[] PROGMEM = R"rawliteral(<!DOCTYPE html><html><head><title>Fantxtic WiFi Setup</title><meta name="viewport" content="width=device-width, initial-scale=1">
+  static const char PAGE[] PROGMEM = R"rawliteral(<!DOCTYPE html><html><head><meta charset="utf-8"><title>Fantxtic WiFi Setup</title><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>body{font-family:sans-serif;background:#f0f0f0;text-align:center;}h1{color:#333;}
 .card{background:white;padding:20px;border-radius:8px;box-shadow:0 2px 4px rgba(0,0,0,0.1);display:inline-block;margin-top:20px;min-width:300px;}
 select,input,button{width:100%;padding:10px;margin:10px 0;border-radius:4px;border:1px solid #ccc;box-sizing:border-box;}
@@ -235,6 +266,7 @@ button{background:#007bff;color:white;border:none;cursor:pointer;}button:hover{b
 </form>
 <button onclick="fetchNetworks()" style="background:#6c757d">Rescan</button>
 <div id="status"></div>
+<p style="margin:12px 0 0;font-size:.82em"><a href="/?dashboard=1" style="color:#666">Open dashboard directly</a></p>
 </div>
 <footer class="ftr"><a href="https://www.youtube.com/@rubin-tech" target="_blank" rel="noopener">Rubintech 2026</a></footer>
 <script>
@@ -270,7 +302,10 @@ function connectWifi(){
 }
 window.onload=fetchNetworks;
 </script></body></html>)rawliteral";
-  req->send(200, "text/html", PAGE);
+  AsyncWebServerResponse* res = req->beginResponse(
+      200, "text/html; charset=utf-8",
+      reinterpret_cast<const uint8_t*>(PAGE), sizeof(PAGE) - 1);
+  req->send(res);
 }
 
 // ---------------------------------------------------------------------------

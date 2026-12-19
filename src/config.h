@@ -7,6 +7,8 @@ https://www.youtube.com/@rubin-tech
 #pragma once
 #include <Arduino.h>
 
+#define FW_VERSION "1.1"
+
 // ---------------------------------------------------------------------------
 // Wi-Fi provisioning
 // Placeholder creds: if NVS has no saved credentials and these are unchanged,
@@ -77,10 +79,12 @@ https://www.youtube.com/@rubin-tech
 // ---------------------------------------------------------------------------
 // Signal store (NVS)
 // ---------------------------------------------------------------------------
-#define SIG_MAX_COUNT    36
-#define SIG_MAX_NAME     16
-#define SIG_MAX_ROOM     16
-#define SIG_DEFAULT_ROOM "Lab"
-#define SIG_MAX_ROOMS    12
-#define SIG_MAX_LEN      180
-#define SIG_MAX_REPEATS  50
+#define SIG_MAX_COUNT      36
+#define SIG_MAX_NAME       16
+#define SIG_MAX_ROOM       16
+#define SIG_MAX_APPLIANCE  24
+#define SIG_DEFAULT_ROOM   "Lab"
+#define SIG_MAX_ROOMS      12
+#define SIG_MAX_APPLIANCES 24
+#define SIG_MAX_LEN        180
+#define SIG_MAX_REPEATS    50

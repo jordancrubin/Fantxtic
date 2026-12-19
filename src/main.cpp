@@ -9,6 +9,7 @@ https://www.youtube.com/@rubin-tech
 #include <ESPmDNS.h>
 #include <ESPAsyncWebServer.h>
 #include <Preferences.h>
+#include <nvs_flash.h>
 
 #include "config.h"
 #include "app_state.h"
@@ -42,7 +43,8 @@ static AsyncWebServer g_server(80);
 
 bool enqueueCommand(uint8_t cmd, const char* name, uint8_t repeats,
                     double sweepStart, double sweepEnd, double sweepStep,
-                    uint8_t modulation, double deviationKhz, const char* room) {
+                    uint8_t modulation, double deviationKhz, const char* room,
+                    const char* appliance) {
   RadioCommand c = {};
   c.cmd = cmd;
   c.repeats = repeats;
@@ -59,13 +61,24 @@ bool enqueueCommand(uint8_t cmd, const char* name, uint8_t repeats,
     strncpy(c.room, room, sizeof(c.room) - 1);
     c.room[sizeof(c.room) - 1] = 0;
   }
+  if (appliance && appliance[0]) {
+    strncpy(c.appliance, appliance, sizeof(c.appliance) - 1);
+    c.appliance[sizeof(c.appliance) - 1] = 0;
+  }
   return xQueueSend(g_cmdQueue, &c, 0) == pdTRUE;
 }
 
 static volatile bool g_rebootPending = false;
+static volatile bool g_factoryResetPending = false;
 static uint32_t g_rebootAtMs = 0;
 
 void scheduleReboot(uint32_t delayMs) {
+  g_rebootAtMs = millis() + delayMs;
+  g_rebootPending = true;
+}
+
+void scheduleFactoryReset(uint32_t delayMs) {
+  g_factoryResetPending = true;
   g_rebootAtMs = millis() + delayMs;
   g_rebootPending = true;
 }
@@ -211,7 +224,8 @@ static void executeCommand(const RadioCommand& c) {
       if (g_radio.captureState() == Cc1101Radio::CaptureState::COMPLETE &&
           g_radio.capturedLen() > 0) {
         ok = g_store.save(c.name, g_radio.capturedData(),
-                          g_radio.capturedLen(), RF_DEFAULT_REPEATS, room);
+                          g_radio.capturedLen(), RF_DEFAULT_REPEATS, room,
+                          c.appliance);
       }
       g_radio.stopCapture();
       xSemaphoreTake(g_statusMutex, portMAX_DELAY);
@@ -237,8 +251,35 @@ static void executeCommand(const RadioCommand& c) {
       uint8_t data[RF_MAX_PACKET_LEN];
       size_t len = 0;
       uint8_t reps = 0;
+      char appName[SIG_MAX_APPLIANCE + 1] = {0};
       const char* room = c.room[0] ? c.room : SIG_DEFAULT_ROOM;
-      if (g_store.get(c.name, data, sizeof(data), len, reps, room)) {
+      if (g_store.get(c.name, data, sizeof(data), len, reps, room,
+                      appName, sizeof(appName))) {
+        if (appName[0]) {
+          ApplianceInfo app;
+          if (g_store.getAppliance(room, appName, app)) {
+            uint8_t curMod = Cc1101Radio::modToIndex(g_radio.modulation());
+            bool needTune =
+                fabs(g_radio.frequency() - app.freqMhz) > 0.005 ||
+                fabs(g_radio.drate() - app.drateKb) > 0.005 ||
+                curMod != app.mod ||
+                (app.mod != 0 && fabs(g_radio.deviationKhz() - app.devKhz) > 0.5);
+            if (needTune) {
+              g_radio.setFrequency(app.freqMhz);
+              g_radio.setModulation(Cc1101Radio::indexToMod(app.mod), app.devKhz);
+              g_radio.setDrate(app.drateKb);
+              xSemaphoreTake(g_statusMutex, portMAX_DELAY);
+              g_status.freqMhz = g_radio.frequency();
+              g_status.drateKb = g_radio.drate();
+              g_status.modulation = app.mod;
+              g_status.deviationKhz = g_radio.deviationKhz();
+              xSemaphoreGive(g_statusMutex);
+              Serial.printf("[send] auto-tuned to '%s/%s' (%.2f MHz @ %.4f kB %s)\n",
+                            room, appName, app.freqMhz, app.drateKb,
+                            Cc1101Radio::modName(app.mod));
+            }
+          }
+        }
         if (c.repeats > 0) reps = c.repeats;
         bool ok = g_radio.send(data, len, reps);
         snprintf(msg, sizeof(msg), "%s %s/%s x%u", ok ? "sent" : "send FAIL",
@@ -503,6 +544,7 @@ static void pollButtons() {
   static bool longFired = false;
   static uint32_t bootDownSince = 0;
   static bool bootResetFired = false;
+  static bool bootFactoryFired = false;
 
   uint32_t now = millis();
   bool bootLow = (digitalRead(PIN_BTN_B) == LOW);
@@ -510,6 +552,7 @@ static void pollButtons() {
     if (bootDownSince == 0) {
       bootDownSince = now;
       bootResetFired = false;
+      bootFactoryFired = false;
     }
     else if (!bootResetFired && (uint32_t)(now - bootDownSince) >= 10000) {
       bootResetFired = true;
@@ -517,13 +560,20 @@ static void pollButtons() {
       WebUi::clearAuthPassword();
       g_web.reloadAuth();
       setLastAction(true, "web password cleared");
-      if (g_tftActive) g_disp.showMessage("Password cleared", "web auth disabled");
-      Serial.println("[btn] 10 s BOOT hold -> web password cleared");
+      if (g_tftActive) g_disp.showMessage("Password cleared", "hold 10s: factory wipe");
+      Serial.println("[btn] 10 s BOOT hold -> web password cleared (hold 20 s for factory reset)");
+    }
+    else if (!bootFactoryFired && (uint32_t)(now - bootDownSince) >= 20000) {
+      bootFactoryFired = true;
+      Serial.println("[btn] 20 s BOOT hold -> factory reset");
+      if (g_tftActive) g_disp.showMessage("Factory reset", "erasing settings...");
+      scheduleFactoryReset(300);
     }
   }
   else {
     bootDownSince = 0;
     bootResetFired = false;
+    bootFactoryFired = false;
   }
 
   uint8_t raw = (digitalRead(PIN_BTN_A) == LOW || bootLow) ? LOW : HIGH;
@@ -579,6 +629,10 @@ static void pollSerial() {
           Serial.println("[serial] CC1101 pins reset to defaults — rebooting...");
           scheduleReboot(300);
         }
+        else if (strcasecmp(line, "factoryreset") == 0) {
+          Serial.println("[serial] factory reset requested — erasing NVS and rebooting...");
+          scheduleFactoryReset(300);
+        }
         pos = 0;
       }
     }
@@ -594,6 +648,7 @@ static void pollSerial() {
 void setup() {
   Serial.begin(115200);
   delay(200);
+  Serial.printf("\n[boot] Fantxtic v%s\n", FW_VERSION);
 
   Cc1101Radio::Pins pins;
   Cc1101Radio::loadPins(pins);
@@ -615,7 +670,7 @@ void setup() {
   g_cmdQueue = xQueueCreate(8, sizeof(RadioCommand));
 
   g_tftActive = wantTft && g_disp.begin();
-  if (g_tftActive) g_disp.showMessage("Fantxtic", "booting...");
+  if (g_tftActive) g_disp.showMessage("Fantxtic v" FW_VERSION, "booting...");
 
   double f, d, dev;
   uint8_t mod;
@@ -656,6 +711,17 @@ void setup() {
 
 void loop() {
   if (g_rebootPending && (int32_t)(millis() - g_rebootAtMs) >= 0) {
+    if (g_factoryResetPending) {
+      Serial.println("[reset] factory reset: erasing all NVS namespaces...");
+      if (g_tftActive) g_disp.showMessage("Factory reset", "rebooting...");
+      WiFi.disconnect(true, true);
+      delay(50);
+      nvs_flash_deinit();
+      nvs_flash_erase();
+      nvs_flash_init();
+      delay(50);
+      ESP.restart();
+    }
     Serial.println("[ota] rebooting into new firmware...");
     delay(50);
     ESP.restart();

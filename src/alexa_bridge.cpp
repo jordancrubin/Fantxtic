@@ -8,6 +8,7 @@ https://www.youtube.com/@rubin-tech
 #include "app_state.h"
 #include <Preferences.h>
 #include <ArduinoJson.h>
+#include <memory>
 
 static const IPAddress SSDP_MCAST(239, 255, 255, 250);
 static const uint16_t SSDP_PORT = 1900;
@@ -92,8 +93,8 @@ String AlexaBridge::bridgeId() const {
 bool AlexaBridge::findSignalCI(const char* room, const char* targetName,
                                char* outExact, size_t outSize) const {
   if (!store_) return false;
-  SignalInfo infos[SIG_MAX_COUNT];
-  int n = store_->list(infos, SIG_MAX_COUNT);
+  std::unique_ptr<SignalInfo[]> infos(new SignalInfo[SIG_MAX_COUNT]);
+  int n = store_->list(infos.get(), SIG_MAX_COUNT);
   for (int i = 0; i < n; i++) {
     if (strcasecmp(infos[i].room, room) == 0 &&
         strcasecmp(infos[i].name, targetName) == 0) {

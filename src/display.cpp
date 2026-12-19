@@ -98,20 +98,20 @@ void Display::drawPage(const DisplayInfo& info) {
     if (info.wifiConnected) {
       tft_.fillRect(0, y, 240, 16, TFT_BLACK);
       tft_.setCursor(4, y);
-      tft_.printf("WiFi: %s", info.ssid);
-      y += 16;
-      tft_.fillRect(0, y, 240, 16, TFT_BLACK);
-      tft_.setCursor(4, y);
       tft_.printf("IP: %s", info.ip);
-    }
-    else {
-      tft_.fillRect(0, y, 240, 16, TFT_BLACK);
-      tft_.setCursor(4, y);
-      tft_.printf("WiFi: AP %s", info.apIp);
       y += 16;
       tft_.fillRect(0, y, 240, 16, TFT_BLACK);
       tft_.setCursor(4, y);
       tft_.print("http://fantxtic.local");
+    }
+    else {
+      tft_.fillRect(0, y, 240, 16, TFT_BLACK);
+      tft_.setCursor(4, y);
+      tft_.printf("AP: %s", AP_FALLBACK_SSID);
+      y += 16;
+      tft_.fillRect(0, y, 240, 16, TFT_BLACK);
+      tft_.setCursor(4, y);
+      tft_.printf("http://%s", info.apIp);
     }
     y += 18;
     tft_.fillRect(0, y, 240, 16, TFT_BLACK);

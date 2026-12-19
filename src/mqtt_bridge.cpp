@@ -9,6 +9,7 @@ https://www.youtube.com/@rubin-tech
 #include <Preferences.h>
 #include <ArduinoJson.h>
 #include <cctype>
+#include <memory>
 
 void MqttBridge::loadConfig(MqttConfig& cfg) {
   cfg = MqttConfig{};
@@ -67,8 +68,8 @@ void MqttBridge::slugify(const char* in, char* out, size_t outSize) {
 bool MqttBridge::findSignalCI(const char* room, const char* targetName,
                               char* outExactName, size_t outSize) const {
   if (!store_) return false;
-  SignalInfo infos[SIG_MAX_COUNT];
-  int n = store_->list(infos, SIG_MAX_COUNT);
+  std::unique_ptr<SignalInfo[]> infos(new SignalInfo[SIG_MAX_COUNT]);
+  int n = store_->list(infos.get(), SIG_MAX_COUNT);
   for (int i = 0; i < n; i++) {
     if (strcasecmp(infos[i].room, room) == 0 &&
         strcasecmp(infos[i].name, targetName) == 0) {
@@ -195,7 +196,9 @@ String MqttBridge::deviceJson() const {
   String ip = WiFi.localIP().toString();
   String d = "{\"ids\":[\"fantxtic_";
   d += mac;
-  d += "\"],\"name\":\"Fantxtic RF Bridge\",\"mf\":\"Fantxtic\",\"mdl\":\"ESP32 CC1101\",\"cu\":\"http://";
+  d += "\"],\"name\":\"Fantxtic RF Bridge\",\"mf\":\"Fantxtic\",\"mdl\":\"ESP32 CC1101\",\"sw\":\"";
+  d += FW_VERSION;
+  d += "\",\"cu\":\"http://";
   d += ip;
   d += "/\"}";
   return d;
@@ -257,8 +260,8 @@ void MqttBridge::publishDiscovery() {
   }
 
   // 2) Individual MQTT `button` entity for EVERY saved signal in every room.
-  SignalInfo infos[SIG_MAX_COUNT];
-  int ns = store_->list(infos, SIG_MAX_COUNT);
+  std::unique_ptr<SignalInfo[]> infos(new SignalInfo[SIG_MAX_COUNT]);
+  int ns = store_->list(infos.get(), SIG_MAX_COUNT);
   for (int i = 0; i < ns; i++) {
     char rSlug[24], nSlug[24];
     slugify(infos[i].room, rSlug, sizeof(rSlug));
@@ -431,8 +434,8 @@ void MqttBridge::onMessage(char* topic, byte* payload, unsigned int length) {
   // 5) Individual signal button press: <room>/<signal_slug>/press
   if (rest.endsWith("/press")) {
     String nSlug = rest.substring(0, rest.length() - 6);
-    SignalInfo infos[SIG_MAX_COUNT];
-    int ns = store_->list(infos, SIG_MAX_COUNT);
+    std::unique_ptr<SignalInfo[]> infos(new SignalInfo[SIG_MAX_COUNT]);
+    int ns = store_->list(infos.get(), SIG_MAX_COUNT);
     for (int i = 0; i < ns; i++) {
       if (strcasecmp(infos[i].room, realRoom) != 0) continue;
       char s[24];
