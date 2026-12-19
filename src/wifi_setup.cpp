@@ -29,16 +29,47 @@ uint32_t  g_scanDoneMs  = 0;
 void cacheScanResults(int16_t n) {
   g_scanCount = 0;
   if (n > 0) {
-    int keep = n < SCAN_MAX ? n : SCAN_MAX;
-    for (int i = 0; i < keep; i++) {
+    for (int i = 0; i < n; i++) {
       String s = WiFi.SSID(i);
       int l = s.length() > 32 ? 32 : s.length();
-      memcpy(g_rateScan[i].ssid, s.c_str(), l);
-      g_rateScan[i].ssid[l] = 0;
-      g_rateScan[i].rssi = WiFi.RSSI(i);
-      g_rateScan[i].ch   = WiFi.channel(i);
+      if (l == 0) continue;  // skip hidden / mesh-backhaul BSSIDs
+      char name[33];
+      memcpy(name, s.c_str(), l);
+      name[l] = 0;
+      int8_t rssi = WiFi.RSSI(i);
+      uint8_t ch  = WiFi.channel(i);
+
+      // Deduplicate multi-AP / mesh SSIDs, keeping the strongest signal.
+      int dup = -1;
+      for (int j = 0; j < g_scanCount; j++) {
+        if (strcmp(g_rateScan[j].ssid, name) == 0) {
+          dup = j;
+          break;
+        }
+      }
+      if (dup >= 0) {
+        if (rssi > g_rateScan[dup].rssi) {
+          g_rateScan[dup].rssi = rssi;
+          g_rateScan[dup].ch   = ch;
+        }
+      }
+      else if (g_scanCount < SCAN_MAX) {
+        memcpy(g_rateScan[g_scanCount].ssid, name, l + 1);
+        g_rateScan[g_scanCount].rssi = rssi;
+        g_rateScan[g_scanCount].ch   = ch;
+        g_scanCount++;
+      }
     }
-    g_scanCount = keep;
+    // Sort strongest RSSI first.
+    for (int i = 1; i < g_scanCount; i++) {
+      ScanEntry cur = g_rateScan[i];
+      int j = i - 1;
+      while (j >= 0 && g_rateScan[j].rssi < cur.rssi) {
+        g_rateScan[j + 1] = g_rateScan[j];
+        j--;
+      }
+      g_rateScan[j + 1] = cur;
+    }
   }
   g_scanDoneMs  = millis();
   g_scanEverRun = true;
