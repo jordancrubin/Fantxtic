@@ -7,6 +7,8 @@ https://www.youtube.com/@rubin-tech
 #pragma once
 #include <Arduino.h>
 
+#define FW_VERSION "1.1"
+
 // ---------------------------------------------------------------------------
 // Wi-Fi provisioning
 // Placeholder creds: if NVS has no saved credentials and these are unchanged,

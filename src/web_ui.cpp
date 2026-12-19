@@ -335,7 +335,7 @@ label{font-size:.9em;color:#c3cad4}
 </div>
 
 <div id="log"></div>
-<footer class="ftr"><a href="https://www.youtube.com/@rubin-tech" target="_blank" rel="noopener">Rubintech 2026</a></footer>
+<footer class="ftr">v1.1 · <a href="https://www.youtube.com/@rubin-tech" target="_blank" rel="noopener">Rubintech 2026</a></footer>
 
 <div class="modal-bg" id="sigModal" onclick="if(event.target===this)closeInspect()">
  <div class="modal">
@@ -721,7 +721,7 @@ async function refresh(){
    if(d.rf.deviationKhz)document.getElementById('modDev').value=d.rf.deviationKhz.toFixed(0);
   }
   if(d.ota&&d.ota.slot){
-   document.getElementById('otaInfo').innerText='Running slot: '+d.ota.slot+' · built '+d.ota.built+' — upload firmware.bin to flash over Wi-Fi.';
+   document.getElementById('otaInfo').innerText='Running v'+(d.ota.version||'1.1')+' (slot '+d.ota.slot+') · built '+d.ota.built+' — upload firmware.bin to flash over Wi-Fi.';
   }
   if(d.mqtt){
    const ms=document.getElementById('mqState');
@@ -1336,6 +1336,7 @@ void WebUi::handleStatus(AsyncWebServerRequest* req) {
   last["ok"] = st.lastActionOk;
   JsonObject ota = doc.createNestedObject("ota");
   const esp_partition_t* runPart = esp_ota_get_running_partition();
+  ota["version"] = FW_VERSION;
   ota["slot"] = runPart ? runPart->label : "unknown";
   ota["built"] = __DATE__ " " __TIME__;
   JsonObject mq = doc.createNestedObject("mqtt");

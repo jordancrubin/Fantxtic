@@ -195,7 +195,9 @@ String MqttBridge::deviceJson() const {
   String ip = WiFi.localIP().toString();
   String d = "{\"ids\":[\"fantxtic_";
   d += mac;
-  d += "\"],\"name\":\"Fantxtic RF Bridge\",\"mf\":\"Fantxtic\",\"mdl\":\"ESP32 CC1101\",\"cu\":\"http://";
+  d += "\"],\"name\":\"Fantxtic RF Bridge\",\"mf\":\"Fantxtic\",\"mdl\":\"ESP32 CC1101\",\"sw\":\"";
+  d += FW_VERSION;
+  d += "\",\"cu\":\"http://";
   d += ip;
   d += "/\"}";
   return d;

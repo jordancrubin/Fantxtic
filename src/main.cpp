@@ -648,6 +648,7 @@ static void pollSerial() {
 void setup() {
   Serial.begin(115200);
   delay(200);
+  Serial.printf("\n[boot] Fantxtic v%s\n", FW_VERSION);
 
   Cc1101Radio::Pins pins;
   Cc1101Radio::loadPins(pins);
@@ -669,7 +670,7 @@ void setup() {
   g_cmdQueue = xQueueCreate(8, sizeof(RadioCommand));
 
   g_tftActive = wantTft && g_disp.begin();
-  if (g_tftActive) g_disp.showMessage("Fantxtic", "booting...");
+  if (g_tftActive) g_disp.showMessage("Fantxtic v" FW_VERSION, "booting...");
 
   double f, d, dev;
   uint8_t mod;
