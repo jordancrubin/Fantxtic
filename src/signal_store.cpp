@@ -23,12 +23,6 @@ bool SignalStore::begin() {
     Serial.println("[store] failed to open NVS namespace 'appliances'");
     return false;
   }
-  // Ensure at least the default room ("Lab") exists on a fresh device.
-  char rooms[SIG_MAX_ROOMS][SIG_MAX_ROOM + 1];
-  if (listRooms(rooms, SIG_MAX_ROOMS) == 0 ||
-      !s_prefs.isKey("rooms")) {
-    addRoom(SIG_DEFAULT_ROOM);
-  }
   Serial.printf("[store] %d signal(s), %d appliance(s) stored\n",
                 count(), (int)s_appPrefs.getUChar("count", 0));
   return true;
@@ -266,7 +260,9 @@ int SignalStore::listRooms(char out[][SIG_MAX_ROOM + 1], int max) const {
   };
 
   char csv[256] = {0};
-  s_prefs.getString("rooms", csv, sizeof(csv));
+  if (s_prefs.isKey("rooms")) {
+    s_prefs.getString("rooms", csv, sizeof(csv));
+  }
   char* p = csv;
   while (*p && n < max) {
     char* comma = strchr(p, ',');
@@ -296,7 +292,6 @@ int SignalStore::listRooms(char out[][SIG_MAX_ROOM + 1], int max) const {
     }
   }
 
-  if (n == 0) pushUnique(SIG_DEFAULT_ROOM);
   return n;
 }
 
@@ -335,7 +330,7 @@ bool SignalStore::removeRoom(const char* room) {
       break;
     }
   }
-  if (idx < 0 || n <= 1) return false;  // cannot delete missing or last room
+  if (idx < 0) return false;
 
   // Remove all signals in this room.
   for (int i = count() - 1; i >= 0; i--) {

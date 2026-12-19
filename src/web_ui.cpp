@@ -160,7 +160,7 @@ label{font-size:.9em;color:#c3cad4}
  <div class="row" style="margin-bottom:10px">
   <label style="font-size:.82em;color:#9fb3c8;min-width:66px">Appliance</label>
   <select id="capApp" onchange="onAppSelect(this)" title="Appliance (stores frequency, baud rate, modulation)"></select>
-  <button class="gray" style="padding:6px 10px;font-size:.82em" onclick="promptAddAppliance(document.getElementById('capApp'))">+ Add Appliance</button>
+  <button class="gray" id="btnAddApp" style="padding:6px 10px;font-size:.82em" onclick="promptAddAppliance(document.getElementById('capApp'))">+ Add Appliance</button>
   <button class="red" id="btnDelApp" style="padding:6px 10px;font-size:.82em" onclick="if(selectedApp)deleteAppliance(selectedRoom,selectedApp)" title="Delete selected appliance">Delete Appliance</button>
   <span class="badge" id="capAppRf" style="display:none;color:#93c5fd;border-color:#1e3a8a"></span>
  </div>
@@ -378,9 +378,9 @@ function log(m){document.getElementById('log').innerText=m;}
 async function api(url,opts){const r=await fetch(url,opts);return r.json();}
 let settingsTouched=false;
 let lastLoopMs=-1;
-let allRooms=['Lab'];
+let allRooms=[];
 let allAppliances=[];
-let selectedRoom='Lab';
+let selectedRoom='';
 let selectedApp='';
 let activeRoomTab='All';
 let lastSignalsList=[];
@@ -434,15 +434,20 @@ function analyzeSignalHex(hx){
 }
 let lastCapQuality=null;
 function syncRoomControls(){
- if(!allRooms.includes(selectedRoom))selectedRoom=allRooms[0]||'Lab';
+ if(!allRooms.includes(selectedRoom))selectedRoom=allRooms[0]||'';
  if(activeRoomTab!=='All'&&!allRooms.includes(activeRoomTab))activeRoomTab='All';
  ['capRoom','impRoom'].forEach(id=>{
   const sel=document.getElementById(id);
   if(!sel||document.activeElement===sel)return;
   sel.innerHTML='';
-  allRooms.forEach(r=>{
-   const o=document.createElement('option');o.value=r;o.textContent=r;sel.appendChild(o);
-  });
+  if(!allRooms.length){
+   const o=document.createElement('option');o.value='';o.textContent='(No rooms)';sel.appendChild(o);
+  }
+  else{
+   allRooms.forEach(r=>{
+    const o=document.createElement('option');o.value=r;o.textContent=r;sel.appendChild(o);
+   });
+  }
   sel.value=selectedRoom;
  });
  syncApplianceControls();
@@ -467,8 +472,13 @@ function syncRoomControls(){
  }
  const drb=document.getElementById('btnDelRoom');
  if(drb){
-  drb.disabled=(allRooms.length<=1);
-  drb.title=(allRooms.length<=1)?'Cannot delete the last remaining room':'Delete room "'+selectedRoom+'"';
+  drb.disabled=!selectedRoom;
+  drb.title=selectedRoom?'Delete room "'+selectedRoom+'"':'No rooms to delete';
+ }
+ const aab=document.getElementById('btnAddApp');
+ if(aab){
+  aab.disabled=!selectedRoom;
+  aab.title=selectedRoom?'Add appliance in "'+selectedRoom+'"':'Add a room first';
  }
 }
 function syncApplianceControls(){
@@ -529,6 +539,7 @@ async function promptAddRoom(targetSel){
  }
 }
 async function deleteRoom(rm){
+ if(!rm)return;
  const sigs=lastSignalsList.filter(s=>(s.room||'Lab')===rm).length;
  const apps=appsInRoom(rm).length;
  let msg='Delete room "'+rm+'"?';
@@ -536,11 +547,11 @@ async function deleteRoom(rm){
  if(!confirm(msg))return;
  const res=await api('/api/v1/rooms?room='+encodeURIComponent(rm),{method:'DELETE'});
  if(res.ok){
-  if(res.rooms&&res.rooms.length)allRooms=res.rooms;
+  allRooms=res.rooms||[];
   allAppliances=allAppliances.filter(a=>(a.room||'Lab')!==rm);
   lastSignalsList=lastSignalsList.filter(s=>(s.room||'Lab')!==rm);
   activeRoomTab='All';
-  selectedRoom=allRooms[0]||'Lab';
+  selectedRoom=allRooms[0]||'';
   selectedApp='';
   syncRoomControls();
   renderSignals(true);
@@ -553,6 +564,7 @@ async function deleteRoom(rm){
  }
 }
 async function promptAddAppliance(targetSel){
+ if(!selectedRoom){log('Add a room first.');return;}
  const raw=prompt('New appliance in "'+selectedRoom+'" (e.g. Ceiling Fan/Light — saves current freq, baud rate & modulation):');
  if(!raw||!raw.trim()){
   if(targetSel)targetSel.value=selectedApp;
@@ -875,7 +887,7 @@ async function refreshSignals(force){
  try{
   if(!force&&(editingSigKey||isTableInputFocused()))return;
   const d=await api('/api/v1/signals');
-  if(d.rooms&&d.rooms.length)allRooms=d.rooms;
+  allRooms=d.rooms||[];
   allAppliances=d.appliances||[];
   lastSignalsList=d.signals||[];
   syncRoomControls();
@@ -890,8 +902,9 @@ function toggleCapture(){
 function cancelCapture(){api('/api/v1/capture/cancel',{method:'POST'});setTimeout(refresh,300);}
 function saveCapture(){
  const n=document.getElementById('capName').value.trim();
- const rm=document.getElementById('capRoom').value||selectedRoom||'Lab';
+ const rm=document.getElementById('capRoom').value||selectedRoom||'';
  const app=document.getElementById('capApp').value||selectedApp||'';
+ if(!rm){log('Add a room first before saving.');return;}
  if(!n){log('Enter a button name first.');return;}
  if(rm==='__add__'){promptAddRoom(document.getElementById('capRoom'));return;}
  if(app==='__add__'){promptAddAppliance(document.getElementById('capApp'));return;}
@@ -1019,10 +1032,11 @@ function delSig(name,room){
 }
 function importSignal(){
  const n=document.getElementById('impName').value.trim(),
-       rm=document.getElementById('impRoom').value||selectedRoom||'Lab',
+       rm=document.getElementById('impRoom').value||selectedRoom||'',
        app=document.getElementById('impApp').value||selectedApp||'',
        h=document.getElementById('impHex').value.trim(),
        r=parseInt(document.getElementById('impRep').value)||1;
+ if(!rm){log('Add a room first before importing.');return;}
  if(!n||!h){log('Name and hex required.');return;}
  if(rm==='__add__'){promptAddRoom(document.getElementById('impRoom'));return;}
  if(app==='__add__'){promptAddAppliance(document.getElementById('impApp'));return;}
@@ -1450,8 +1464,8 @@ void WebUi::handleRoomDelete(AsyncWebServerRequest* req) {
   }
   String room = req->getParam("room")->value();
   if (!store_->removeRoom(room.c_str())) {
-    req->send(409, "application/json",
-              "{\"ok\":false,\"error\":\"room not found or cannot delete the last room\"}");
+    req->send(404, "application/json",
+              "{\"ok\":false,\"error\":\"room not found\"}");
     return;
   }
   {
