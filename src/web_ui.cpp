@@ -70,7 +70,7 @@ void WebUi::handleRoot(AsyncWebServerRequest* req) {
     req->redirect("/cfg");
     return;
   }
-  static const char PAGE[] PROGMEM = R"rawliteral(<!DOCTYPE html><html><head><title>Fantxtic</title><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" type="image/webp" href="/logo.webp?v=2">
+  static const char PAGE[] PROGMEM = R"rawliteral(<!DOCTYPE html><html><head><meta charset="utf-8"><title>Fantxtic</title><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" type="image/webp" href="/logo.webp?v=2">
 <style>
 body{font-family:system-ui,sans-serif;background:#111418;color:#e6e6e6;margin:0;padding:16px;max-width:720px;margin:0 auto}
 .hdr{display:flex;align-items:center;gap:14px;margin-bottom:14px}

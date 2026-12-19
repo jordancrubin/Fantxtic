@@ -219,7 +219,7 @@ void WifiSetup::handleStatus(AsyncWebServerRequest* req) {
 void WifiSetup::handleCfgPage(AsyncWebServerRequest* req) {
   // Built-in setup page: scan dropdown + password + connect + status poll.
   // No external assets.
-  static const char PAGE[] PROGMEM = R"rawliteral(<!DOCTYPE html><html><head><title>Fantxtic WiFi Setup</title><meta name="viewport" content="width=device-width, initial-scale=1">
+  static const char PAGE[] PROGMEM = R"rawliteral(<!DOCTYPE html><html><head><meta charset="utf-8"><title>Fantxtic WiFi Setup</title><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>body{font-family:sans-serif;background:#f0f0f0;text-align:center;}h1{color:#333;}
 .card{background:white;padding:20px;border-radius:8px;box-shadow:0 2px 4px rgba(0,0,0,0.1);display:inline-block;margin-top:20px;min-width:300px;}
 select,input,button{width:100%;padding:10px;margin:10px 0;border-radius:4px;border:1px solid #ccc;box-sizing:border-box;}
@@ -271,7 +271,7 @@ function connectWifi(){
 }
 window.onload=fetchNetworks;
 </script></body></html>)rawliteral";
-  req->send(200, "text/html", PAGE);
+  req->send(200, "text/html; charset=utf-8", PAGE);
 }
 
 // ---------------------------------------------------------------------------
