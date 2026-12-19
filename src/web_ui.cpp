@@ -542,11 +542,15 @@ async function deleteRoom(rm){
  const res=await api('/api/v1/rooms?room='+encodeURIComponent(rm),{method:'DELETE'});
  if(res.ok){
   if(res.rooms&&res.rooms.length)allRooms=res.rooms;
+  allAppliances=allAppliances.filter(a=>(a.room||'Lab')!==rm);
+  lastSignalsList=lastSignalsList.filter(s=>(s.room||'Lab')!==rm);
   activeRoomTab='All';
   selectedRoom=allRooms[0]||'Lab';
   selectedApp='';
+  syncRoomControls();
+  renderSignals(true);
   log('Deleted room "'+rm+'".');
-  refreshSignals();
+  refreshSignals(true);
   loadAlexa();
  }
  else{
@@ -608,8 +612,12 @@ async function deleteAppliance(rm,name){
  const res=await api('/api/v1/appliances?room='+encodeURIComponent(rm)+'&name='+encodeURIComponent(name),{method:'DELETE'});
  if(res.ok){
   if(selectedRoom===rm&&selectedApp===name)selectedApp='';
+  allAppliances=allAppliances.filter(a=>!((a.room||'Lab')===rm&&a.name===name));
+  lastSignalsList=lastSignalsList.filter(s=>!((s.room||'Lab')===rm&&(s.appliance||'')===name));
+  syncRoomControls();
+  renderSignals(true);
   log('Deleted appliance "'+rm+' / '+name+'".');
-  refreshSignals();
+  refreshSignals(true);
   loadAlexa();
  }
  else{
@@ -746,9 +754,15 @@ async function refresh(){
  }catch(e){}
 }
 let editingSigKey=null;
-function renderSignals(){
+function isTableInputFocused(){
  const tb=document.getElementById('sigRows');
- if(!tb||editingSigKey||tb.contains(document.activeElement))return;
+ const ae=document.activeElement;
+ return !!(tb&&ae&&tb.contains(ae)&&(ae.tagName==='INPUT'||ae.tagName==='SELECT'));
+}
+function renderSignals(force){
+ const tb=document.getElementById('sigRows');
+ if(!tb)return;
+ if(!force&&(editingSigKey||isTableInputFocused()))return;
  tb.innerHTML='';
  const list=activeRoomTab==='All'?lastSignalsList:lastSignalsList.filter(s=>(s.room||'Lab')===activeRoomTab);
  const visApps=activeRoomTab==='All'?allAppliances:appsInRoom(activeRoomTab);
@@ -857,16 +871,15 @@ async function renameSig(oldName,oldRoom,newName,newRoom,newApp){
   return false;
  }
 }
-async function refreshSignals(){
+async function refreshSignals(force){
  try{
-  const tb=document.getElementById('sigRows');
-  if(editingSigKey||tb.contains(document.activeElement))return;
+  if(!force&&(editingSigKey||isTableInputFocused()))return;
   const d=await api('/api/v1/signals');
   if(d.rooms&&d.rooms.length)allRooms=d.rooms;
   allAppliances=d.appliances||[];
   lastSignalsList=d.signals||[];
   syncRoomControls();
-  renderSignals();
+  renderSignals(force);
  }catch(e){}
 }
 function toggleCapture(){
@@ -990,7 +1003,19 @@ function delSig(name,room){
  const rm=room||'Lab';
  if(!confirm('Delete "'+rm+' / '+name+'"?'))return;
  api('/api/v1/signals?name='+encodeURIComponent(name)+'&room='+encodeURIComponent(rm),{method:'DELETE'})
-  .then(d=>{log(d.ok?'Deleted "'+rm+' / '+name+'"':'Delete failed');refreshSignals();});
+  .then(d=>{
+   if(d.ok){
+    lastSignalsList=lastSignalsList.filter(s=>!(s.name===name&&(s.room||'Lab')===rm));
+    renderSignals(true);
+    log('Deleted "'+rm+' / '+name+'"');
+    refreshSignals(true);
+    loadAlexa();
+    setTimeout(refresh,300);
+   }
+   else{
+    log('Delete failed');
+   }
+  });
 }
 function importSignal(){
  const n=document.getElementById('impName').value.trim(),
