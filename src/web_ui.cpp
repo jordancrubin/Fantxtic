@@ -99,6 +99,7 @@ button:hover{background:#1d4ed8}
 button.gray{background:#374151}button.gray:hover{background:#4b5563}
 button.red{background:#b91c1c}button.red:hover{background:#991b1b}
 button.green{background:#15803d}button.green:hover{background:#166534}
+button:disabled{opacity:.4;cursor:not-allowed}
 input,select{background:#0f1319;border:1px solid #2a313c;color:#e6e6e6;border-radius:6px;padding:7px 9px;font-size:.9em}
 .tab{background:#0f1319;border:1px solid #2a313c;color:#9fb3c8;border-radius:999px;padding:4px 12px;font-size:.82em;cursor:pointer}
 .tab.active{background:#2563eb;border-color:#2563eb;color:#fff}
@@ -151,12 +152,13 @@ label{font-size:.9em;color:#c3cad4}
   <label style="font-size:.82em;color:#9fb3c8;min-width:66px">Room</label>
   <select id="capRoom" onchange="onRoomSelect(this)" title="Room"></select>
   <button class="gray" style="padding:6px 10px;font-size:.82em" onclick="promptAddRoom(document.getElementById('capRoom'))">+ Add Room</button>
-  <button class="red" id="btnDelRoom" style="display:none;padding:6px 10px;font-size:.82em" onclick="deleteRoom(selectedRoom)" title="Delete selected room">Delete Room</button>
+  <button class="red" id="btnDelRoom" style="padding:6px 10px;font-size:.82em" onclick="deleteRoom(selectedRoom)" title="Delete selected room">Delete Room</button>
  </div>
  <div class="row" style="margin-bottom:10px">
   <label style="font-size:.82em;color:#9fb3c8;min-width:66px">Appliance</label>
   <select id="capApp" onchange="onAppSelect(this)" title="Appliance (stores frequency, baud rate, modulation)"></select>
   <button class="gray" style="padding:6px 10px;font-size:.82em" onclick="promptAddAppliance(document.getElementById('capApp'))">+ Add Appliance</button>
+  <button class="red" id="btnDelApp" style="padding:6px 10px;font-size:.82em" onclick="if(selectedApp)deleteAppliance(selectedRoom,selectedApp)" title="Delete selected appliance">Delete Appliance</button>
   <span class="badge" id="capAppRf" style="display:none;color:#93c5fd;border-color:#1e3a8a"></span>
  </div>
  <div class="row">
@@ -438,7 +440,6 @@ function syncRoomControls(){
   allRooms.forEach(r=>{
    const o=document.createElement('option');o.value=r;o.textContent=r;sel.appendChild(o);
   });
-  const add=document.createElement('option');add.value='__add__';add.textContent='+ Add room…';sel.appendChild(add);
   sel.value=selectedRoom;
  });
  syncApplianceControls();
@@ -456,28 +457,16 @@ function syncRoomControls(){
      const ra=appsInRoom(r);
      if(!ra.some(a=>a.name===selectedApp))selectedApp='';
     }
-    syncRoomControls();renderSignals();
+    syncRoomControls();renderSignals(true);
    };
    tabs.appendChild(b);
   });
-  const ab=document.createElement('button');
-  ab.className='tab';ab.textContent='+ Add room';
-  ab.onclick=()=>promptAddRoom(null);
-  tabs.appendChild(ab);
-  const apb=document.createElement('button');
-  apb.className='tab';apb.textContent='+ Add appliance';
-  apb.onclick=()=>promptAddAppliance(null);
-  tabs.appendChild(apb);
-  if(activeRoomTab!=='All'&&allRooms.length>1){
-   const db=document.createElement('button');
-   db.className='tab danger';
-   db.textContent='\u00d7 Delete "'+activeRoomTab+'"';
-   db.onclick=()=>deleteRoom(activeRoomTab);
-   tabs.appendChild(db);
-  }
  }
  const drb=document.getElementById('btnDelRoom');
- if(drb)drb.style.display=(allRooms.length>1)?'':'none';
+ if(drb){
+  drb.disabled=(allRooms.length<=1);
+  drb.title=(allRooms.length<=1)?'Cannot delete the last remaining room':'Delete room "'+selectedRoom+'"';
+ }
 }
 function syncApplianceControls(){
  const ra=appsInRoom(selectedRoom);
@@ -494,10 +483,13 @@ function syncApplianceControls(){
    o.textContent=a.name+' ('+fmtAppRf(a)+')';
    sel.appendChild(o);
   });
-  const add=document.createElement('option');
-  add.value='__add__';add.textContent='+ Add appliance…';sel.appendChild(add);
   sel.value=selectedApp;
  });
+ const dab=document.getElementById('btnDelApp');
+ if(dab){
+  dab.disabled=!selectedApp;
+  dab.title=selectedApp?'Delete appliance "'+selectedApp+'"':'Select an appliance to delete';
+ }
  const rfBadge=document.getElementById('capAppRf');
  if(rfBadge){
   const cur=selectedApp?findApp(selectedRoom,selectedApp):null;
