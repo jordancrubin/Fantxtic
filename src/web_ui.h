@@ -13,9 +13,14 @@ https://www.youtube.com/@rubin-tech
 //
 //   GET    /                        dashboard page
 //   GET    /api/v1/status           wifi + rf + capture + last-action snapshot
-//   GET    /api/v1/rooms            list configured rooms (always includes Lab)
+//   GET    /api/v1/rooms            list configured rooms
 //   POST   /api/v1/rooms            {"room"} -> add a room
-//   GET    /api/v1/signals          list rooms + stored signals
+//   DELETE /api/v1/rooms?room=      delete a room (and its appliances/signals)
+//   GET    /api/v1/appliances       list appliances (with stored RF profiles)
+//   POST   /api/v1/appliances       {"room","name","freq"?,"drate"?,"mod"?,"dev"?}
+//   POST   /api/v1/appliances/select {"room","name"} -> tune radio to appliance
+//   DELETE /api/v1/appliances?room=&name= delete appliance (and its signals)
+//   GET    /api/v1/signals          list rooms + appliances + stored signals
 //   POST   /api/v1/signals          import {"name","room"?,"data":"<hex>","repeats"}
 //   POST   /api/v1/signals/repeats  {"name","room"?,"repeats"} -> update repeats
 //   POST   /api/v1/signals/rename   {"name","room"?,"newName","newRoom"?} -> rename/move
@@ -81,6 +86,11 @@ private:
   void handleStatus(AsyncWebServerRequest* req);
   void handleRoomsGet(AsyncWebServerRequest* req);
   void handleRoomAdd(AsyncWebServerRequest* req);
+  void handleRoomDelete(AsyncWebServerRequest* req);
+  void handleAppliancesGet(AsyncWebServerRequest* req);
+  void handleApplianceSave(AsyncWebServerRequest* req);
+  void handleApplianceSelect(AsyncWebServerRequest* req);
+  void handleApplianceDelete(AsyncWebServerRequest* req);
   void handleSignalsGet(AsyncWebServerRequest* req);
   void handleSignalImport(AsyncWebServerRequest* req);
   void handleSignalRepeats(AsyncWebServerRequest* req);

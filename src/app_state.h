@@ -40,6 +40,7 @@ struct RadioCommand {
   uint8_t cmd;
   char name[SIG_MAX_NAME + 1];
   char room[SIG_MAX_ROOM + 1];
+  char appliance[SIG_MAX_APPLIANCE + 1];
   uint8_t repeats;  // 0 = use the repeats stored with the signal
   double sweepStart, sweepEnd, sweepStep;  // CMD_SWEEP only
   uint8_t modulation;   // CMD_SET_MODULATION: 0=OOK, 1=2-FSK, 2=GFSK
@@ -134,7 +135,8 @@ extern Cc1101Radio::RawRx g_rawRx;
 bool enqueueCommand(uint8_t cmd, const char* name = "", uint8_t repeats = 0,
                     double sweepStart = 0, double sweepEnd = 0,
                     double sweepStep = 0, uint8_t modulation = 0,
-                    double deviationKhz = 0, const char* room = "");
+                    double deviationKhz = 0, const char* room = "",
+                    const char* appliance = "");
 void readStatus(RadioStatus& out);
 void scheduleReboot(uint32_t delayMs = 600);
 void scheduleFactoryReset(uint32_t delayMs = 600);
