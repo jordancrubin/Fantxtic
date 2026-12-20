@@ -223,11 +223,18 @@ void MqttBridge::publishDiscovery() {
     char tmp[SIG_MAX_NAME + 1];
     bool hasFanPwr  = findSignalCI(rooms[r], "fan power", tmp, sizeof(tmp));
     bool hasFanLow  = findSignalCI(rooms[r], "fan low", tmp, sizeof(tmp));
-    bool hasFanMed  = findSignalCI(rooms[r], "fan med", tmp, sizeof(tmp));
+    bool hasFanMed  = findSignalCI(rooms[r], "fan medium", tmp, sizeof(tmp)) ||
+                      findSignalCI(rooms[r], "fan med", tmp, sizeof(tmp));
     bool hasFanHigh = findSignalCI(rooms[r], "fan high", tmp, sizeof(tmp));
+    bool has6Spd    = findSignalCI(rooms[r], "fan 1", tmp, sizeof(tmp)) ||
+                      findSignalCI(rooms[r], "fan 2", tmp, sizeof(tmp)) ||
+                      findSignalCI(rooms[r], "fan 3", tmp, sizeof(tmp)) ||
+                      findSignalCI(rooms[r], "fan 4", tmp, sizeof(tmp)) ||
+                      findSignalCI(rooms[r], "fan 5", tmp, sizeof(tmp)) ||
+                      findSignalCI(rooms[r], "fan 6", tmp, sizeof(tmp));
     bool hasLight   = findSignalCI(rooms[r], "light power", tmp, sizeof(tmp));
 
-    if (hasFanPwr || hasFanLow || hasFanMed || hasFanHigh) {
+    if (hasFanPwr || hasFanLow || hasFanMed || hasFanHigh || has6Spd) {
       String topic = ha + "/fan/fantxtic_" + rSlug + "_fan/config";
       String p = "{";
       p += "\"name\":\"" + String(rooms[r]) + " Fan\",";
@@ -236,10 +243,10 @@ void MqttBridge::publishDiscovery() {
       p += "\"cmd_t\":\"" + base + "/" + rSlug + "/fan/set\",";
       p += "\"stat_t\":\"" + base + "/" + rSlug + "/fan/state\",";
       p += "\"opt\":true,";
-      if (hasFanLow || hasFanMed || hasFanHigh) {
+      if (has6Spd || hasFanLow || hasFanMed || hasFanHigh) {
         p += "\"pct_cmd_t\":\"" + base + "/" + rSlug + "/fan/speed/set\",";
         p += "\"pct_stat_t\":\"" + base + "/" + rSlug + "/fan/speed/state\",";
-        p += "\"spd_rng_max\":3,";
+        p += "\"spd_rng_max\":"; p += has6Spd ? "6," : "3,";
       }
       p += "\"dev\":" + dev + "}";
       mqtt_.publish(topic.c_str(), p.c_str(), true);
@@ -291,7 +298,8 @@ void MqttBridge::notifySignalSent(const char* room, const char* name) {
     mqtt_.publish((base + "/" + rSlug + "/fan/state").c_str(), "ON", true);
     mqtt_.publish((base + "/" + rSlug + "/fan/speed/state").c_str(), "1", true);
   }
-  else if (strcasecmp(name, "fan med") == 0) {
+  else if (strcasecmp(name, "fan med") == 0 ||
+           strcasecmp(name, "fan medium") == 0) {
     st.fanOn = true; st.fanSpeed = 2;
     mqtt_.publish((base + "/" + rSlug + "/fan/state").c_str(), "ON", true);
     mqtt_.publish((base + "/" + rSlug + "/fan/speed/state").c_str(), "2", true);
@@ -300,6 +308,13 @@ void MqttBridge::notifySignalSent(const char* room, const char* name) {
     st.fanOn = true; st.fanSpeed = 3;
     mqtt_.publish((base + "/" + rSlug + "/fan/state").c_str(), "ON", true);
     mqtt_.publish((base + "/" + rSlug + "/fan/speed/state").c_str(), "3", true);
+  }
+  else if (strncasecmp(name, "fan ", 4) == 0 && name[4] >= '1' &&
+           name[4] <= '6' && name[5] == 0) {
+    st.fanOn = true; st.fanSpeed = (uint8_t)(name[4] - '0');
+    mqtt_.publish((base + "/" + rSlug + "/fan/state").c_str(), "ON", true);
+    mqtt_.publish((base + "/" + rSlug + "/fan/speed/state").c_str(),
+                  String(st.fanSpeed).c_str(), true);
   }
   else if (strcasecmp(name, "fan power") == 0) {
     st.fanOn = !st.fanOn;
@@ -380,21 +395,36 @@ void MqttBridge::onMessage(char* topic, byte* payload, unsigned int length) {
   // 2) Smart room Fan ON/OFF: <room>/fan/set
   if (rest == "fan/set") {
     if (msg.equalsIgnoreCase("ON")) {
-      // Prefer a discrete speed signal (so turning ON an already-on fan
-      // doesn't accidentally toggle it OFF via fan power!).
-      const char* target = st.fanSpeed == 3 ? "fan high"
-                         : st.fanSpeed == 2 ? "fan med" : "fan low";
-      if (!findSignalCI(realRoom, target, exact, sizeof(exact))) {
-        if (!findSignalCI(realRoom, "fan low", exact, sizeof(exact))) {
-          if (!findSignalCI(realRoom, "fan power", exact, sizeof(exact))) return;
+      char target[16] = {0};
+      bool matched = false;
+      if (findSignalCI(realRoom, "fan 1", exact, sizeof(exact))) {
+        int s = st.fanSpeed >= 1 && st.fanSpeed <= 6 ? st.fanSpeed : 1;
+        snprintf(target, sizeof(target), "fan %d", s);
+        matched = findSignalCI(realRoom, target, exact, sizeof(exact)) ||
+                  findSignalCI(realRoom, "fan 1", exact, sizeof(exact));
+      }
+      if (!matched) {
+        if (st.fanSpeed == 3) {
+          matched = findSignalCI(realRoom, "fan high", exact, sizeof(exact));
+        }
+        else if (st.fanSpeed == 2) {
+          matched = findSignalCI(realRoom, "fan medium", exact, sizeof(exact)) ||
+                    findSignalCI(realRoom, "fan med", exact, sizeof(exact));
+        }
+        else {
+          matched = findSignalCI(realRoom, "fan low", exact, sizeof(exact));
         }
       }
+      if (!matched) {
+        matched = findSignalCI(realRoom, "fan low", exact, sizeof(exact)) ||
+                  findSignalCI(realRoom, "fan power", exact, sizeof(exact));
+      }
+      if (!matched) return;
       st.fanOn = true;
       enqueueCommand(CMD_SEND, exact, 0, 0, 0, 0, 0, 0, realRoom);
     }
     else if (msg.equalsIgnoreCase("OFF")) {
       if (findSignalCI(realRoom, "fan power", exact, sizeof(exact))) {
-        // Pre-set fanOn=true so notifySignalSent toggles it to false cleanly.
         st.fanOn = true;
         enqueueCommand(CMD_SEND, exact, 0, 0, 0, 0, 0, 0, realRoom);
       }
@@ -402,7 +432,7 @@ void MqttBridge::onMessage(char* topic, byte* payload, unsigned int length) {
     return;
   }
 
-  // 3) Smart room Fan speed (0..3): <room>/fan/speed/set
+  // 3) Smart room Fan speed (0..6 or 0..3): <room>/fan/speed/set
   if (rest == "fan/speed/set") {
     int spd = msg.toInt();
     if (spd <= 0) {
@@ -412,8 +442,22 @@ void MqttBridge::onMessage(char* topic, byte* payload, unsigned int length) {
       }
     }
     else {
-      const char* target = spd >= 3 ? "fan high" : spd == 2 ? "fan med" : "fan low";
-      if (findSignalCI(realRoom, target, exact, sizeof(exact))) {
+      char target6[12];
+      snprintf(target6, sizeof(target6), "fan %d", spd > 6 ? 6 : spd);
+      bool matched = findSignalCI(realRoom, target6, exact, sizeof(exact));
+      if (!matched) {
+        if (spd >= 3) {
+          matched = findSignalCI(realRoom, "fan high", exact, sizeof(exact));
+        }
+        else if (spd == 2) {
+          matched = findSignalCI(realRoom, "fan medium", exact, sizeof(exact)) ||
+                    findSignalCI(realRoom, "fan med", exact, sizeof(exact));
+        }
+        else {
+          matched = findSignalCI(realRoom, "fan low", exact, sizeof(exact));
+        }
+      }
+      if (matched) {
         enqueueCommand(CMD_SEND, exact, 0, 0, 0, 0, 0, 0, realRoom);
       }
     }

@@ -6,10 +6,14 @@ https://www.youtube.com/@rubin-tech
 */
 #include <Arduino.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#include <Update.h>
 #include <ESPmDNS.h>
 #include <ESPAsyncWebServer.h>
 #include <Preferences.h>
 #include <nvs_flash.h>
+#include <memory>
 
 #include "config.h"
 #include "app_state.h"
@@ -72,6 +76,236 @@ static volatile bool g_rebootPending = false;
 static volatile bool g_factoryResetPending = false;
 static uint32_t g_rebootAtMs = 0;
 
+static GithubOtaStatus g_ghOta = {};
+static char g_ghOtaUrl[256] = {0};
+static void setLastAction(bool ok, const char* text);
+
+void readGithubOta(GithubOtaStatus& out) {
+  xSemaphoreTake(g_statusMutex, portMAX_DELAY);
+  out = g_ghOta;
+  xSemaphoreGive(g_statusMutex);
+}
+
+static void setGithubOtaState(uint8_t state, uint8_t pct, uint32_t written,
+                              uint32_t total, const char* msg) {
+  xSemaphoreTake(g_statusMutex, portMAX_DELAY);
+  g_ghOta.state = state;
+  g_ghOta.pct = pct;
+  g_ghOta.written = written;
+  g_ghOta.total = total;
+  strncpy(g_ghOta.msg, msg ? msg : "", sizeof(g_ghOta.msg) - 1);
+  g_ghOta.msg[sizeof(g_ghOta.msg) - 1] = 0;
+  xSemaphoreGive(g_statusMutex);
+}
+
+static void githubOtaTask(void*) {
+  char url[256];
+  strncpy(url, g_ghOtaUrl, sizeof(url) - 1);
+  url[sizeof(url) - 1] = 0;
+
+  Serial.printf("[gh-ota] starting download: %s\n", url);
+  setGithubOtaState(1, 0, 0, 0, "connecting to GitHub...");
+  if (g_tftActive) g_disp.showMessage("GitHub OTA", "connecting...");
+
+  std::unique_ptr<WiFiClientSecure> client(new WiFiClientSecure());
+  client->setInsecure();
+  client->setTimeout(15);
+
+  HTTPClient http;
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  http.setRedirectLimit(5);
+  http.setReuse(false);
+  http.setTimeout(15000);
+  http.setUserAgent("Fantxtic-OTA");
+
+  auto fail = [&](const char* reason) {
+    if (Update.isRunning()) Update.abort();
+    http.end();
+    setGithubOtaState(3, 0, 0, 0, reason);
+    setLastAction(false, reason);
+    Serial.printf("[gh-ota] FAILED: %s\n", reason);
+    vTaskDelete(nullptr);
+  };
+
+  if (!http.begin(*client, url)) {
+    fail("HTTPS begin failed");
+    return;
+  }
+  int code = http.GET();
+  if (code != HTTP_CODE_OK) {
+    char err[64];
+    snprintf(err, sizeof(err), "GitHub HTTP %d", code);
+    fail(err);
+    return;
+  }
+
+  int total = http.getSize();
+  if (total > 0 && (total < 100000 || total > 1950000)) {
+    char err[64];
+    snprintf(err, sizeof(err), "bad firmware size (%d B)", total);
+    fail(err);
+    return;
+  }
+
+  WiFiClient* stream = http.getStreamPtr();
+  if (!stream) {
+    fail("no HTTP stream");
+    return;
+  }
+
+  const size_t BUF_SZ = 4096;
+  std::unique_ptr<uint8_t[]> buf(new uint8_t[BUF_SZ]);
+  if (!buf) {
+    fail("out of memory");
+    return;
+  }
+
+  if (Update.isRunning()) Update.abort();
+  bool started = false;
+  uint32_t written = 0;
+  uint32_t lastActivityMs = millis();
+  uint8_t lastPct = 255;
+
+  while (http.connected() && (total <= 0 || written < (uint32_t)total)) {
+    size_t avail = stream->available();
+    if (avail > 0) {
+      size_t want = avail > BUF_SZ ? BUF_SZ : avail;
+      int n = stream->readBytes(buf.get(), want);
+      if (n <= 0) {
+        vTaskDelay(1);
+        continue;
+      }
+      lastActivityMs = millis();
+      if (!started) {
+        if (buf[0] != 0xE9) {
+          fail("invalid ESP32 image header");
+          return;
+        }
+        size_t updSize = total > 0 ? (size_t)total : UPDATE_SIZE_UNKNOWN;
+        if (!Update.begin(updSize, U_FLASH)) {
+          char err[64];
+          snprintf(err, sizeof(err), "Update.begin: %s", Update.errorString());
+          fail(err);
+          return;
+        }
+        started = true;
+      }
+      if (Update.write(buf.get(), (size_t)n) != (size_t)n) {
+        char err[64];
+        snprintf(err, sizeof(err), "Update.write: %s", Update.errorString());
+        fail(err);
+        return;
+      }
+      written += (uint32_t)n;
+      uint8_t pct = total > 0 ? (uint8_t)((uint64_t)written * 100ULL / (uint64_t)total) : 0;
+      if (pct != lastPct) {
+        lastPct = pct;
+        char status[64];
+        snprintf(status, sizeof(status), "downloading %u%% (%u KB)",
+                 (unsigned)pct, (unsigned)(written / 1024));
+        setGithubOtaState(1, pct, written, total > 0 ? (uint32_t)total : 0, status);
+      }
+    }
+    else {
+      if ((uint32_t)(millis() - lastActivityMs) > 15000) {
+        fail("download timed out");
+        return;
+      }
+      vTaskDelay(pdMS_TO_TICKS(5));
+    }
+  }
+
+  http.end();
+  if (!started || (total > 0 && written < (uint32_t)total)) {
+    fail("incomplete download");
+    return;
+  }
+  if (!Update.end(true)) {
+    char err[64];
+    snprintf(err, sizeof(err), "Update.end: %s", Update.errorString());
+    fail(err);
+    return;
+  }
+
+  Serial.printf("[gh-ota] success: %u bytes flashed — rebooting\n",
+                (unsigned)written);
+  setGithubOtaState(2, 100, written, total > 0 ? (uint32_t)total : written,
+                    "flashed — rebooting...");
+  setLastAction(true, "GitHub OTA flashed — rebooting");
+  if (g_tftActive) g_disp.showMessage("OTA complete", "rebooting...");
+  scheduleReboot(900);
+  vTaskDelete(nullptr);
+}
+
+bool startGithubOta(const char* url, char* errOut, size_t errSize) {
+  auto setErr = [&](const char* e) {
+    if (errOut && errSize > 0) {
+      strncpy(errOut, e, errSize - 1);
+      errOut[errSize - 1] = 0;
+    }
+  };
+  if (WiFi.status() != WL_CONNECTED) {
+    setErr("device is not connected to Wi-Fi");
+    return false;
+  }
+  static const char* kPrefix =
+      "https://github.com/jordancrubin/Fantxtic/releases/download/";
+  if (!url || strncmp(url, kPrefix, strlen(kPrefix)) != 0) {
+    setErr("URL must be a Fantxtic GitHub Release asset");
+    return false;
+  }
+  size_t len = strlen(url);
+  if (len >= sizeof(g_ghOtaUrl) || len < strlen(kPrefix) + 5 ||
+      strcasecmp(url + len - 4, ".bin") != 0) {
+    setErr("URL must point to a .bin firmware file");
+    return false;
+  }
+  if (strstr(url, "merged") != nullptr) {
+    setErr("cannot OTA-flash a merged image — use the -ota.bin asset");
+    return false;
+  }
+  for (size_t i = 0; i < len; i++) {
+    unsigned char ch = (unsigned char)url[i];
+    if (ch <= 0x20 || ch >= 0x7F) {
+      setErr("invalid characters in URL");
+      return false;
+    }
+  }
+
+  xSemaphoreTake(g_statusMutex, portMAX_DELAY);
+  bool busy = (g_ghOta.state == 1 || g_ghOta.state == 2);
+  if (!busy) {
+    g_ghOta.state = 1;
+    g_ghOta.pct = 0;
+    g_ghOta.written = 0;
+    g_ghOta.total = 0;
+    strncpy(g_ghOta.msg, "starting...", sizeof(g_ghOta.msg) - 1);
+    g_ghOta.msg[sizeof(g_ghOta.msg) - 1] = 0;
+    strncpy(g_ghOtaUrl, url, sizeof(g_ghOtaUrl) - 1);
+    g_ghOtaUrl[sizeof(g_ghOtaUrl) - 1] = 0;
+  }
+  xSemaphoreGive(g_statusMutex);
+
+  if (busy) {
+    setErr("GitHub OTA already in progress");
+    return false;
+  }
+
+  // Stop any active radio activity before flashing.
+  enqueueCommand(CMD_CAPTURE_CANCEL);
+  enqueueCommand(CMD_RATE_SCAN_CANCEL);
+  enqueueCommand(CMD_SWEEP_CONT_STOP);
+
+  BaseType_t ok = xTaskCreatePinnedToCore(
+      githubOtaTask, "gh_ota", 10240, nullptr, 1, nullptr, 1);
+  if (ok != pdPASS) {
+    setGithubOtaState(3, 0, 0, 0, "failed to start OTA task");
+    setErr("failed to start OTA task");
+    return false;
+  }
+  return true;
+}
+
 void scheduleReboot(uint32_t delayMs) {
   g_rebootAtMs = millis() + delayMs;
   g_rebootPending = true;
@@ -97,30 +331,36 @@ static void setLastAction(bool ok, const char* text) {
   xSemaphoreGive(g_statusMutex);
 }
 
-static void loadRfSettings(double& f, double& d, uint8_t& mod, double& dev) {
+static void loadRfSettings(double& f, double& d, uint8_t& mod, double& dev,
+                           int8_t& txp) {
   Preferences prefs;
   f = RF_DEFAULT_FREQ_MHZ;
   d = RF_DEFAULT_DRATE_KB;
   mod = 0;  // OOK/ASK
   dev = 25.0;
+  txp = 10; // max power (+10 dBm)
   if (prefs.begin("rf", true)) {
     f = prefs.getDouble("freq", f);
     d = prefs.getDouble("drate", d);
     mod = prefs.getUChar("mod", mod);
     dev = prefs.getDouble("dev", dev);
+    txp = prefs.getChar("txp", txp);
     prefs.end();
   }
   if (mod > 2) mod = 0;
   if (!(dev >= 1.5 && dev <= 380.0)) dev = 25.0;
+  txp = Cc1101Radio::snapTxPower(txp);
 }
 
-static void saveRfSettings(double f, double d, uint8_t mod, double dev) {
+static void saveRfSettings(double f, double d, uint8_t mod, double dev,
+                           int8_t txp = 10) {
   Preferences prefs;
   if (prefs.begin("rf", false)) {
     prefs.putDouble("freq", f);
     prefs.putDouble("drate", d);
     prefs.putUChar("mod", mod);
     prefs.putDouble("dev", dev);
+    prefs.putChar("txp", Cc1101Radio::snapTxPower(txp));
     prefs.end();
   }
 }
@@ -130,46 +370,33 @@ static void saveRfSettings(double f, double d, uint8_t mod, double dev) {
 // samples the raw RSSI at each step, draws bars on the TFT and tunes the
 // radio to the strongest bin. Blocking (~2 ms/step); runs on the loop task.
 // ---------------------------------------------------------------------------
-static double runSweep(double startMhz, double endMhz, double stepMhz) {
-  const int MAX_BINS = 240;  // one pixel per bin on the 240 px TFT
-  int n = (int)((endMhz - startMhz) / stepMhz) + 1;
-  if (n < 2) n = 2;
-  if (n > MAX_BINS) n = MAX_BINS;
-  static int8_t bins[MAX_BINS];
-  int peak = 0;
-
-  for (int i = 0; i < n; i++) {
-    if (!g_radio.setFrequency(startMhz + i * stepMhz)) {
-      bins[i] = -127;  // out of the radio's tuning range — no data
-      continue;
-    }
-    // setFrequency() leaves the chip in IDLE; the RSSI register only updates
-    // while in RX, so re-enter RX and let the estimator settle each step.
-    g_radio.enterRx();
-    delay(3);
-    bins[i] = g_radio.readRssiDbm();
-    if (bins[i] > bins[peak]) peak = i;
+// Sample peak RSSI over `dwellMs` (after 1 ms settle) so pulsing OOK remotes
+// with ~10 ms inter-frame gaps never read as silence on a true carrier bin.
+static int8_t samplePeakRssi(int dwellMs) {
+  g_radio.enterRx();
+  delay(1);
+  int8_t best = g_radio.readRssiDbm();
+  for (int t = 1; t < dwellMs; t++) {
+    delay(1);
+    int8_t r = g_radio.readRssiDbm();
+    if (r > best) best = r;
   }
+  return best;
+}
 
-  double peakMhz = startMhz + peak * stepMhz;
-  g_radio.setFrequency(peakMhz);
-  xSemaphoreTake(g_statusMutex, portMAX_DELAY);
-  g_status.freqMhz = peakMhz;
-  xSemaphoreGive(g_statusMutex);
-
-  char msg[40];
-  snprintf(msg, sizeof(msg), "sweep peak %.2f MHz", peakMhz);
-  setLastAction(true, msg);
-  if (g_tftActive) g_disp.showSweep(bins, n, startMhz, stepMhz, peak);
-  Serial.printf("[sweep] %.2f-%.2f MHz step %.2f -> peak %.2f MHz\n",
-                startMhz, startMhz + (n - 1) * stepMhz, stepMhz, peakMhz);
-  return peakMhz;
+// Known on-board crystal harmonics radiated by ESP32 (40/80 MHz -> 320/400/440)
+// and CC1101 (26 MHz -> 312). Ignored during wide-sweep automatic peak picking.
+static bool isBoardSpur(double f) {
+  return fabs(f - 320.0) <= 0.18 ||
+         fabs(f - 400.0) <= 0.18 ||
+         fabs(f - 440.0) <= 0.18 ||
+         fabs(f - 312.0) <= 0.12;
 }
 
 // ---------------------------------------------------------------------------
-// Continuous sweep — repeats runSweep() pass after pass so the TFT peak
-// readout refreshes about once per second while a remote button is held.
-// Loop-task only; auto-stops after SWEEP_CONT_MAX_MS.
+// Continuous sweep state — repeats runSweep() pass after pass while a remote
+// button is held. Tracks per-bin quiet baseline plus multi-pass lock smoothing
+// so the displayed frequency settles onto the true center instead of bouncing.
 // ---------------------------------------------------------------------------
 static const uint32_t SWEEP_CONT_MAX_MS = 120000;  // 2 min safety cutoff
 struct SweepCont {
@@ -177,11 +404,310 @@ struct SweepCont {
   double start = 300.0, end = 320.0, step = 0.25;
   bool allBands = false;  // straddles the 348.5-387 tuning gap: alternate
                           // passes over 300-348.5 and 387-464
-  double lastPeak = 0;
+  double lastPeak = 0.0;
+  double smoothPeak = 0.0;
+  uint16_t lockHits = 0;
+  uint16_t quietPasses = 0;
+  double candPeak = 0.0;
+  uint8_t candHits = 0;
   uint32_t startMs = 0;
   uint32_t passes = 0;
+  bool baseReady[2] = {false, false};
+  int8_t baseBins[2][240];
 };
 static SweepCont g_sweepCont;
+
+// Compute the RSSI-weighted centroid of the contiguous lobe around the
+// strongest valid bin. Eliminates left-edge bias and jitter when a close
+// remote saturates the CC1101 LNA into a flat-topped plateau, and bridges
+// 1-bin dips caused by OOK inter-frame silence gaps.
+static double centroidPeak(const int8_t* vals, const bool* valid, int n,
+                           double startMhz, double stepMhz,
+                           int& outPeakIdx, int8_t& outPeakRssi) {
+  int maxIdx = -1;
+  int8_t maxR = -127;
+  for (int i = 0; i < n; i++) {
+    if (!valid[i]) continue;
+    if (maxIdx < 0 || vals[i] > maxR) {
+      maxR = vals[i];
+      maxIdx = i;
+    }
+  }
+  if (maxIdx < 0) {
+    outPeakIdx = 0;
+    outPeakRssi = -127;
+    return startMhz;
+  }
+
+  int tolDb = (maxR >= -45) ? 5 : 3;
+  int thresh = (int)maxR - tolDb;
+  int lo = maxIdx;
+  int hi = maxIdx;
+  while (lo > 0) {
+    if (valid[lo - 1] && vals[lo - 1] >= thresh) {
+      lo--;
+    }
+    else if (lo >= 2 && valid[lo - 2] && vals[lo - 2] >= thresh) {
+      lo -= 2;
+    }
+    else {
+      break;
+    }
+  }
+  while (hi + 1 < n) {
+    if (valid[hi + 1] && vals[hi + 1] >= thresh) {
+      hi++;
+    }
+    else if (hi + 2 < n && valid[hi + 2] && vals[hi + 2] >= thresh) {
+      hi += 2;
+    }
+    else {
+      break;
+    }
+  }
+
+  double wSum = 0.0;
+  double fSum = 0.0;
+  for (int i = lo; i <= hi; i++) {
+    if (!valid[i] || vals[i] < thresh) continue;
+    double w = (double)((int)vals[i] - thresh + 1);
+    fSum += (startMhz + i * stepMhz) * w;
+    wSum += w;
+  }
+  outPeakIdx = (lo + hi) / 2;
+  outPeakRssi = maxR;
+  double center = (wSum > 0.0) ? (fSum / wSum) : (startMhz + maxIdx * stepMhz);
+  return round(center * 100.0) / 100.0;
+}
+
+static double runSweep(double startMhz, double endMhz, double stepMhz,
+                       SweepCont* cont = nullptr, int bandIdx = 0) {
+  const int MAX_BINS = 240;  // one pixel per bin on the 240 px TFT
+  int n = (int)((endMhz - startMhz) / stepMhz) + 1;
+  if (n < 2) n = 2;
+  if (n > MAX_BINS) n = MAX_BINS;
+  static int8_t bins[MAX_BINS];
+  static int8_t dispBins[MAX_BINS];
+  static bool binValid[MAX_BINS];
+  bool notchSpurs = (endMhz - startMhz) >= 2.0;
+  int32_t rssiSum = 0;
+  int rssiCnt = 0;
+
+  // Match RX channel bandwidth to step size so no signal falls in a blind gap
+  // between coarse bins; use the tightest 58 kHz filter for fine sweeps.
+  double coarseBw = stepMhz >= 0.40 ? 541.0
+                  : stepMhz >= 0.20 ? 325.0
+                  : stepMhz >= 0.08 ? 135.0 : 58.0;
+  int coarseDwell = stepMhz <= 0.02 ? 14 : (stepMhz <= 0.10 ? 10 : 7);
+  g_radio.setRxBandwidth(coarseBw);
+
+  for (int i = 0; i < n; i++) {
+    double f = startMhz + i * stepMhz;
+    if (!g_radio.setFrequency(f)) {
+      bins[i] = -127;  // out of the radio's tuning range — no data
+      binValid[i] = false;
+      continue;
+    }
+    bins[i] = samplePeakRssi(coarseDwell);
+    bool spur = notchSpurs && isBoardSpur(f);
+    binValid[i] = !spur;
+    if (!spur) {
+      rssiSum += bins[i];
+      rssiCnt++;
+    }
+  }
+
+  // Continuous-sweep per-bin baseline subtraction: learns every stationary
+  // spur (320 MHz, 312 MHz, router/ambient noise) on pass 0 and then detects
+  // any remote that jumps >= 12 dB above its own quiet floor.
+  int peak = -1;
+  int bestDelta = -127;
+  bool useDelta = false;
+  if (cont) {
+    int8_t* baselineBins = cont->baseBins[bandIdx];
+    bool* baselineReady = &cont->baseReady[bandIdx];
+    if (!*baselineReady) {
+      for (int i = 0; i < n; i++) {
+        baselineBins[i] = bins[i];
+        dispBins[i] = binValid[i] ? bins[i] : -110;
+      }
+      *baselineReady = true;
+      g_radio.restoreRxTuning();
+      setLastAction(true, "sweep baseline locked — press remote");
+      if (g_tftActive) g_disp.showSweep(dispBins, n, startMhz, stepMhz, 0,
+                                        cont->lastPeak);
+      Serial.printf("[sweep] %.2f-%.2f baseline learned (%d bins)\n",
+                    startMhz, startMhz + (n - 1) * stepMhz, n);
+      return 0.0;
+    }
+    useDelta = true;
+    for (int i = 0; i < n; i++) {
+      if (bins[i] < baselineBins[i]) baselineBins[i] = bins[i];
+      int d = (int)bins[i] - (int)baselineBins[i];
+      if (!binValid[i]) {
+        dispBins[i] = -110;
+        continue;
+      }
+      int shown = -110 + (d > 0 ? (d > 50 ? 50 : d) : 0);
+      dispBins[i] = (int8_t)shown;
+      if (peak < 0 || d > bestDelta ||
+          (d == bestDelta && bins[i] > bins[peak])) {
+        bestDelta = d;
+        peak = i;
+      }
+    }
+    if (peak < 0 || bestDelta < 12 || bins[peak] <= -85) {
+      // Quiet pass — keep any previously locked peak intact on screen.
+      cont->quietPasses++;
+      cont->candHits = 0;
+      g_radio.restoreRxTuning();
+      if (g_tftActive) g_disp.showSweep(dispBins, n, startMhz, stepMhz,
+                                        peak >= 0 ? peak : 0, cont->lastPeak);
+      return 0.0;
+    }
+  }
+  else {
+    for (int i = 0; i < n; i++) {
+      dispBins[i] = binValid[i] ? bins[i] : -110;
+      if (binValid[i] && (peak < 0 || bins[i] > bins[peak])) {
+        peak = i;
+      }
+    }
+    if (peak < 0) peak = 0;
+  }
+
+  double peakMhz = startMhz + peak * stepMhz;
+  int8_t peakRssi = bins[peak];
+  int8_t floorRssi = rssiCnt > 0 ? (int8_t)(rssiSum / rssiCnt) : -105;
+
+  // For direct fine sweeps (e.g. Fine Zoom +/-1 MHz @ 0.01), center on the
+  // lobe centroid instead of the leftmost max bin.
+  if (stepMhz <= 0.02) {
+    peakMhz = centroidPeak(bins, binValid, n, startMhz, stepMhz,
+                           peak, peakRssi);
+  }
+
+  // Stage 2: gap-proof 2-tier fine zoom around any real peak above noise:
+  //   Tier A: +/-span @ 0.05 MHz (135 kHz BW, 16 ms peak-hold, centroid)
+  //   Tier B: +/-0.12 MHz @ 0.01 MHz (58 kHz BW, 20 ms peak-hold, centroid)
+  // Guard: never overwrite a strong coarse peak if the button was released.
+  bool zoomed = false;
+  bool strongPeak = useDelta
+                        ? (bestDelta >= 12 && peakRssi > -85)
+                        : (peakRssi > -85 && (peakRssi - floorRssi) >= 10);
+  if (stepMhz > 0.02 && strongPeak) {
+    double bandMin = (peakMhz >= 387.0) ? 387.0 : 300.0;
+    double bandMax = (peakMhz >= 387.0) ? 464.0 : 348.5;
+
+    auto zoomPass = [&](double center, double span, double zStep, double bw,
+                        int dwell, double& outF, int8_t& outR) {
+      double zStart = center - span;
+      double zEnd   = center + span;
+      if (zStart < bandMin) zStart = bandMin;
+      if (zEnd > bandMax)   zEnd   = bandMax;
+      g_radio.setRxBandwidth(bw);
+      int fn = (int)((zEnd - zStart) / zStep) + 1;
+      if (fn > MAX_BINS) fn = MAX_BINS;
+      static int8_t zBins[MAX_BINS];
+      static bool zValid[MAX_BINS];
+      for (int i = 0; i < fn; i++) {
+        double f = zStart + i * zStep;
+        if ((notchSpurs && isBoardSpur(f)) || !g_radio.setFrequency(f)) {
+          zBins[i] = -127;
+          zValid[i] = false;
+          continue;
+        }
+        zBins[i] = samplePeakRssi(dwell);
+        zValid[i] = true;
+      }
+      int zIdx = 0;
+      outF = centroidPeak(zBins, zValid, fn, zStart, zStep, zIdx, outR);
+    };
+
+    double midF = peakMhz;
+    int8_t midR = -127;
+    double spanA = stepMhz < 0.35 ? 0.35 : (stepMhz > 0.50 ? 0.50 : stepMhz);
+    zoomPass(peakMhz, spanA, 0.05, 135.0, 16, midF, midR);
+    if (midR >= peakRssi - 12 && midR > -85) {
+      double fineF = midF;
+      int8_t fineR = -127;
+      zoomPass(midF, 0.12, 0.01, 58.0, 20, fineF, fineR);
+      if (fineR >= midR - 12 && fineR > -85) {
+        peakMhz = fineF;
+        peakRssi = fineR;
+        zoomed = true;
+      }
+      else {
+        peakMhz = midF;
+        peakRssi = midR;
+        zoomed = true;
+      }
+    }
+  }
+
+  // Multi-pass stabilization during continuous sweep: average consecutive hits
+  // in the same cluster (within +/-0.35 MHz), ignore 1-pass glitches while held,
+  // and apply a 0.02 MHz deadband so the tuned frequency sits rock-steady.
+  if (cont) {
+    double rawPeak = peakMhz;
+    if (cont->lockHits == 0 ||
+        (cont->quietPasses >= 2 && fabs(rawPeak - cont->smoothPeak) > 0.35)) {
+      cont->smoothPeak = rawPeak;
+      cont->lockHits = 1;
+      cont->candHits = 0;
+    }
+    else if (fabs(rawPeak - cont->smoothPeak) <= 0.35) {
+      cont->candHits = 0;
+      cont->lockHits++;
+      double alpha = 1.0 / (double)(cont->lockHits < 6 ? cont->lockHits : 6);
+      cont->smoothPeak += alpha * (rawPeak - cont->smoothPeak);
+    }
+    else {
+      if (cont->candHits > 0 && fabs(rawPeak - cont->candPeak) <= 0.35) {
+        cont->smoothPeak = 0.5 * (cont->candPeak + rawPeak);
+        cont->lockHits = 2;
+        cont->candHits = 0;
+        cont->lastPeak = 0.0;  // force update to confirmed new frequency
+      }
+      else {
+        cont->candPeak = rawPeak;
+        cont->candHits = 1;
+      }
+    }
+    cont->quietPasses = 0;
+    double quantized = round(cont->smoothPeak * 100.0) / 100.0;
+    if (cont->lastPeak <= 0.0 || fabs(quantized - cont->lastPeak) >= 0.02) {
+      cont->lastPeak = quantized;
+    }
+    peakMhz = cont->lastPeak;
+  }
+
+  g_radio.restoreRxTuning();
+  g_radio.setFrequency(peakMhz);
+  xSemaphoreTake(g_statusMutex, portMAX_DELAY);
+  g_status.freqMhz = peakMhz;
+  xSemaphoreGive(g_statusMutex);
+
+  char msg[48];
+  if (cont && cont->lockHits >= 2) {
+    snprintf(msg, sizeof(msg), "sweep lock %.2f MHz (%d dBm, %ux)",
+             peakMhz, (int)peakRssi, (unsigned)cont->lockHits);
+  }
+  else if (useDelta) {
+    snprintf(msg, sizeof(msg), "sweep peak %.2f MHz (%d dBm, +%ddB)",
+             peakMhz, (int)peakRssi, bestDelta);
+  }
+  else {
+    snprintf(msg, sizeof(msg), "sweep peak %.2f MHz (%d dBm)",
+             peakMhz, (int)peakRssi);
+  }
+  setLastAction(true, msg);
+  if (g_tftActive) g_disp.showSweep(dispBins, n, startMhz, stepMhz, peak, peakMhz);
+  Serial.printf("[sweep] %.2f-%.2f MHz step %.2f -> peak %.2f MHz (%d dBm%s)\n",
+                startMhz, startMhz + (n - 1) * stepMhz, stepMhz, peakMhz,
+                (int)peakRssi, zoomed ? ", 10 kHz centroid" : "");
+  return peakMhz;
+}
 
 // ---------------------------------------------------------------------------
 // Command execution — runs on core 1 (loop task); the only context that
@@ -238,7 +764,14 @@ static void executeCommand(const RadioCommand& c) {
       g_status.capHex[0] = 0;
       g_status.signalCount = g_store.count();
       xSemaphoreGive(g_statusMutex);
-      snprintf(msg, sizeof(msg), ok ? "saved %s/%s" : "save failed", room, c.name);
+      if (ok) {
+        snprintf(msg, sizeof(msg), "saved %s/%s", room, c.name);
+      }
+      else {
+        const char* err = g_store.lastError();
+        snprintf(msg, sizeof(msg), "%s",
+                 (err && err[0]) ? err : "save failed");
+      }
       setLastAction(ok, msg);
       if (ok) {
         g_mqtt.republish();
@@ -259,24 +792,28 @@ static void executeCommand(const RadioCommand& c) {
           ApplianceInfo app;
           if (g_store.getAppliance(room, appName, app)) {
             uint8_t curMod = Cc1101Radio::modToIndex(g_radio.modulation());
+            int8_t wantTxp = Cc1101Radio::snapTxPower(app.txPowerSet ? app.txPower : 10);
             bool needTune =
                 fabs(g_radio.frequency() - app.freqMhz) > 0.005 ||
                 fabs(g_radio.drate() - app.drateKb) > 0.005 ||
                 curMod != app.mod ||
+                g_radio.txPower() != wantTxp ||
                 (app.mod != 0 && fabs(g_radio.deviationKhz() - app.devKhz) > 0.5);
             if (needTune) {
               g_radio.setFrequency(app.freqMhz);
               g_radio.setModulation(Cc1101Radio::indexToMod(app.mod), app.devKhz);
               g_radio.setDrate(app.drateKb);
+              g_radio.setTxPower(wantTxp);
               xSemaphoreTake(g_statusMutex, portMAX_DELAY);
               g_status.freqMhz = g_radio.frequency();
               g_status.drateKb = g_radio.drate();
               g_status.modulation = app.mod;
               g_status.deviationKhz = g_radio.deviationKhz();
+              g_status.txPower = g_radio.txPower();
               xSemaphoreGive(g_statusMutex);
-              Serial.printf("[send] auto-tuned to '%s/%s' (%.2f MHz @ %.4f kB %s)\n",
+              Serial.printf("[send] auto-tuned to '%s/%s' (%.2f MHz @ %.4f kB %s, %d dBm)\n",
                             room, appName, app.freqMhz, app.drateKb,
-                            Cc1101Radio::modName(app.mod));
+                            Cc1101Radio::modName(app.mod), (int)wantTxp);
             }
           }
         }
@@ -310,8 +847,15 @@ static void executeCommand(const RadioCommand& c) {
       g_sweepCont.end = e;
       g_sweepCont.step = stp;
       g_sweepCont.allBands = (s < 387.0 && e > 348.5);
-      g_sweepCont.lastPeak = 0;
+      g_sweepCont.lastPeak = 0.0;
+      g_sweepCont.smoothPeak = 0.0;
+      g_sweepCont.lockHits = 0;
+      g_sweepCont.quietPasses = 0;
+      g_sweepCont.candPeak = 0.0;
+      g_sweepCont.candHits = 0;
       g_sweepCont.passes = 0;
+      g_sweepCont.baseReady[0] = false;
+      g_sweepCont.baseReady[1] = false;
       g_sweepCont.startMs = millis();
       g_sweepCont.active = true;
       setLastAction(true, "continuous sweep started");
@@ -478,10 +1022,12 @@ static void executeCommand(const RadioCommand& c) {
     case CMD_APPLY_SETTINGS: {
       double f, d, dev;
       uint8_t mod;
-      loadRfSettings(f, d, mod, dev);
+      int8_t txp;
+      loadRfSettings(f, d, mod, dev, txp);
       bool okF = g_radio.setFrequency(f);
       bool okM = g_radio.setModulation(Cc1101Radio::indexToMod(mod), dev);
       bool okD = g_radio.setDrate(d);
+      g_radio.setTxPower(txp);
       xSemaphoreTake(g_statusMutex, portMAX_DELAY);
       if (okF) g_status.freqMhz = f;
       if (okM) {
@@ -489,6 +1035,7 @@ static void executeCommand(const RadioCommand& c) {
         g_status.deviationKhz = dev;
       }
       if (okD) g_status.drateKb = d;
+      g_status.txPower = g_radio.txPower();
       xSemaphoreGive(g_statusMutex);
       setLastAction(okF && okM && okD, "settings applied");
       break;
@@ -499,7 +1046,8 @@ static void executeCommand(const RadioCommand& c) {
       double dev = c.deviationKhz > 0 ? c.deviationKhz : 25.0;
       bool ok = g_radio.setModulation(mod, dev);
       if (ok) {
-        saveRfSettings(g_radio.frequency(), g_radio.drate(), c.modulation, dev);
+        saveRfSettings(g_radio.frequency(), g_radio.drate(), c.modulation, dev,
+                       g_radio.txPower());
       }
       xSemaphoreTake(g_statusMutex, portMAX_DELAY);
       if (ok) {
@@ -674,7 +1222,9 @@ void setup() {
 
   double f, d, dev;
   uint8_t mod;
-  loadRfSettings(f, d, mod, dev);
+  int8_t txp;
+  loadRfSettings(f, d, mod, dev, txp);
+  g_radio.setTxPower(txp);
   bool radioOk = g_radio.begin(f, d, Cc1101Radio::indexToMod(mod), dev, &pins);
   if (!radioOk && g_tftActive) {
     g_disp.showMessage("CC1101 init failed", "check wiring, reboot");
@@ -686,6 +1236,7 @@ void setup() {
   g_status.drateKb = g_radio.drate();
   g_status.modulation = Cc1101Radio::modToIndex(g_radio.modulation());
   g_status.deviationKhz = g_radio.deviationKhz();
+  g_status.txPower = g_radio.txPower();
   g_status.capPeakRssi = -128;
   g_status.capResets = g_radio.capResets();
   g_status.loopMs = millis();
@@ -776,16 +1327,17 @@ void loop() {
     else {
       double s = g_sweepCont.start, e = g_sweepCont.end,
              stp = g_sweepCont.step;
+      int bandIdx = 0;
       if (g_sweepCont.allBands) {
         // Alternate the two legal CC1101 bands, one per pass.
         if (g_sweepCont.passes % 2 == 0) {
-          s = 300.0; e = 348.5; stp = 0.5;
+          s = 300.0; e = 348.5; stp = 0.5; bandIdx = 0;
         }
         else {
-          s = 387.0; e = 464.0; stp = 0.5;
+          s = 387.0; e = 464.0; stp = 0.5; bandIdx = 1;
         }
       }
-      g_sweepCont.lastPeak = runSweep(s, e, stp);
+      runSweep(s, e, stp, &g_sweepCont, bandIdx);
       g_sweepCont.passes++;
     }
   }
@@ -830,7 +1382,8 @@ void loop() {
     bool autoApplied = false;
     if (done && g_radio.scanAutoApply() && g_radio.scanLocked()) {
       const auto& best = g_radio.scanResult(g_radio.scanBest());
-      saveRfSettings(g_radio.frequency(), best.drateKb, best.mod, best.devKhz);
+      saveRfSettings(g_radio.frequency(), best.drateKb, best.mod, best.devKhz,
+                     g_radio.txPower());
       autoApplied = true;
     }
     xSemaphoreTake(g_statusMutex, portMAX_DELAY);

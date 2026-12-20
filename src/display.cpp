@@ -59,14 +59,14 @@ void Display::showMessage(const char* line1, const char* line2) {
 }
 
 void Display::showSweep(const int8_t* bins, int n, double startMhz,
-                        double stepMhz, int peakIdx) {
+                        double stepMhz, int peakIdx, double peakMhzOverride) {
   sweepShown_ = true;
   sweepShownMs_ = millis();
   tft_.fillScreen(TFT_BLACK);
   tft_.setTextColor(TFT_WHITE, TFT_BLACK);
   tft_.setTextSize(1);
   tft_.setCursor(4, 2);
-  tft_.printf("Sweep %.1f-%.1f MHz", startMhz, startMhz + (n - 1) * stepMhz);
+  tft_.printf("Sweep %.2f-%.2f MHz", startMhz, startMhz + (n - 1) * stepMhz);
 
   // Graph band: x 0..239, y 18..116 (98 px). RSSI -110..-60 dBm mapped to 0..98.
   int bw = 240 / n;
@@ -77,9 +77,11 @@ void Display::showSweep(const int8_t* bins, int n, double startMhz,
                   i == peakIdx ? TFT_YELLOW : TFT_CYAN);
   }
 
+  double peakMhz = (peakMhzOverride > 0.0) ? peakMhzOverride
+                                           : (startMhz + peakIdx * stepMhz);
   tft_.setTextColor(TFT_YELLOW, TFT_BLACK);
   tft_.setCursor(4, 122);
-  tft_.printf("peak %.2f MHz", startMhz + peakIdx * stepMhz);
+  tft_.printf("peak %.2f MHz", peakMhz);
 }
 
 void Display::drawPage(const DisplayInfo& info) {

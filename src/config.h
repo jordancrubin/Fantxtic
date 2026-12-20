@@ -7,7 +7,7 @@ https://www.youtube.com/@rubin-tech
 #pragma once
 #include <Arduino.h>
 
-#define FW_VERSION "1.1"
+#define FW_VERSION "1.2"
 
 // ---------------------------------------------------------------------------
 // Wi-Fi provisioning
@@ -79,7 +79,7 @@ https://www.youtube.com/@rubin-tech
 // ---------------------------------------------------------------------------
 // Signal store (NVS)
 // ---------------------------------------------------------------------------
-#define SIG_MAX_COUNT      36
+#define SIG_MAX_COUNT      48
 #define SIG_MAX_NAME       16
 #define SIG_MAX_ROOM       16
 #define SIG_MAX_APPLIANCE  24

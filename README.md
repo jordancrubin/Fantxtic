@@ -23,7 +23,7 @@ Capture** and **Config** tabs on any standard ESP32 board).
 ## Hardware
 
 <p align="center">
-  <img src="assets/hardware-photo.jpg" alt="LILYGO TTGO T-Display and CC1101 hardware build showing live RF sweep spectrum" width="600" />
+  <img src="assets/hardware-photo.png" alt="LILYGO TTGO T-Display and CC1101 hardware build showing live RF sweep spectrum" width="600" />
 </p>
 
 - **Any ESP32 board** (e.g. generic ESP32 DevKit, or a **LILYGO TTGO T-Display v1.1**
@@ -57,6 +57,10 @@ external pull-up). Either works.
 
 ## Build & flash
 
+Download pre-built binaries from **GitHub Releases** (`fantxtic-*-merged.bin`
+for first-time USB flashing at `0x0` via `esptool.py`, or `fantxtic-*-ota.bin`
+for **Config → Firmware Update (OTA)**), or build from source with PlatformIO:
+
 ```bash
 pio run -e esp32dev -t upload
 ```
@@ -82,49 +86,41 @@ Re-run provisioning any time at `http://<device-ip>/cfg`.
   <img src="assets/screenshot-dashboard.png" alt="Fantxtic Device Capture dashboard" width="680" />
 </p>
 
-- **Capture**: choose a **Room** (add or delete rooms anytime) and an
-  **Appliance** (e.g. *Ceiling Fan/Light* — creating an appliance snapshots the
-  current frequency, baud rate, and modulation; clicking an appliance later
-  auto-tunes the CC1101 back to its saved RF settings), press *Start* (or
-  long-press the optional TFT button), press a button on your remote, verify
-  the stacked repeating frames (3× exact-frame verification), and *Save button*
-  (≤16 chars, `A-Za-z0-9 _-`).
+- **Capture**: choose a **Room** (add or delete rooms down to zero) and click
+  **+ Add Appliance** to open the guided **Appliance Setup Modal** (name with
+  same-room duplicate check, **RF Sweep** with 0.01 MHz centroid fine-zoom,
+  **Auto-detect Modulation + Baud Rate**, manual RF overrides, and **TX Power**
+  from `-30` to `+10 dBm`). **Start Capture** stays locked until a Room and
+  ready Appliance (valid frequency, baud rate, and modulation) are selected;
+  selecting or editing (`⚙`) an appliance auto-tunes the CC1101 to its profile,
+  then press *Start*, press a button on your remote, verify 3× exact repeating
+  frames, and click *Save button* (≤16 chars, `A-Za-z0-9 _-`).
 
 <p align="center">
   <img src="assets/screenshot-capture.png" alt="Live RF capture with RSSI gate and CC1101 diagnostics" width="680" />
 </p>
 
-- **Signals**: grouped/filterable by room (`Lab` default + custom rooms, with
-  one-click room delete) and by **Appliance** (clickable headers showing each
-  appliance's stored RF settings — clicking tunes the radio to capture more
-  buttons, and replaying any button auto-tunes the CC1101 to its appliance's
-  frequency, baud rate, and modulation), with inline renaming (`✎`), inline
-  editable repeat count, **Send**, **Inspect** (modal with room/appliance/name
-  editing, auto-decoded PWM frames, full raw hex, and Copy Hex; signals with
-  fewer than 3 identical frames are flagged in red), **Delete**, and **Import**
-  (paste raw hex to store a button in any room/appliance).
+- **Signals**: grouped/filterable by **Room** and **Appliance** (clickable
+  headers showing each appliance's stored RF settings — clicking tunes the
+  radio to capture more buttons, and replaying any button auto-tunes the CC1101
+  to its appliance's frequency, baud rate, and modulation), with inline
+  renaming (`✎`), inline editable repeat count, **Send**, **Inspect** (modal
+  with room/appliance/name editing, auto-decoded PWM frames, full raw hex, and
+  Copy Hex; signals with fewer than 3 identical frames are flagged in red),
+  **Delete**, and **Import** (paste raw hex to store a button in any
+  room/appliance).
 
 <p align="center">
   <img src="assets/screenshot-inspect.png" alt="Signal Inspect modal with 3x decoded frame verification, raw hex, and rename/room controls" width="680" />
 </p>
 
-### Config tab (headless setup & alternate ESP32 configurations)
+### Config tab (universal device & smart-home settings)
 
-<p align="center">
-  <img src="assets/screenshot-config.png" alt="Fantxtic Config tab — Modulation + Rate Auto-detect and RF Settings" width="680" />
-</p>
+Per-appliance RF tools (**RF Sweep**, **RF Settings / TX Power**, and
+**Modulation + Rate Auto-detect**) live inside the **Add / Edit Appliance**
+modal on the **Device Capture** tab. The **Config** tab holds system-wide
+settings:
 
-- **Auto-detect (Modulation + Rate)**: cycles through OOK, 2-FSK, and GFSK
-  across 7 baud rates (1.2–38.4 kBaud) and scores repeating-frame correlation
-  to lock onto and auto-apply your remote's modulation and data rate.
-
-<p align="center">
-  <img src="assets/screenshot-autodetect.png" alt="Live Modulation + Rate Auto-detect scan table" width="680" />
-</p>
-- **RF settings**: frequency (MHz), data rate (kBaud), and modulation
-  (`OOK` / `2-FSK` / `GFSK`), stored in NVS and applied immediately.
-- **RF Sweep**: find an unknown remote's frequency across 300–348.5 and
-  387–464 MHz (results update in the web status bar even without a display).
 - **Alexa (Direct Local Discovery)**: emulates a local Philips Hue bridge over
   SSDP + port 80 so any Echo on the same Wi-Fi discovers `<Room> Fan` (On/Off +
   Low/Med/High via brightness) and `<Room> Light` with no cloud or skill.
@@ -147,7 +143,10 @@ Re-run provisioning any time at `http://<device-ip>/cfg`.
   unaffected). If you ever forget the password, hold the ESP32 **BOOT** button
   (`GPIO0`) for **10 seconds** or send `resetpass` over USB Serial (`115200`
   baud) to clear only the password without wiping Wi-Fi or saved signals.
-- **Firmware Update (OTA)**: upload `firmware.bin` right from the browser (or
+- **Firmware Update (OTA)**: checks the latest GitHub Release automatically
+  (or on demand via **Check for Updates**), supports **1-click direct HTTPS
+  pull & flash from GitHub** right on the ESP32 with live progress bar, or
+  manual browser upload of `firmware.bin` (and
   `curl -F firmware=@.pio/build/esp32dev/firmware.bin http://fantxtic.local/api/v1/ota`).
 - **Factory Reset**: wipe all NVS namespaces (Wi-Fi, signals, rooms, RF/MQTT/Alexa
   settings, custom GPIO pins, and web password) and reboot into `Fantxtic-Setup`
@@ -159,14 +158,47 @@ Re-run provisioning any time at `http://<device-ip>/cfg`.
   <img src="assets/screenshot-system.jpg" alt="Hardware GPIO pin mapping, Web Password Basic Auth, and Web OTA" width="680" />
 </p>
 
-API (JSON): `/api/v1/status`, `/api/v1/rooms` (GET/POST/DELETE),
-`/api/v1/appliances` (GET/POST/DELETE), `/api/v1/appliances/select`,
-`/api/v1/signals` (GET/POST/DELETE), `/api/v1/signals/repeats`,
-`/api/v1/signals/rename`, `/api/v1/send`,
-`/api/v1/capture/{start,cancel,save,status}`, `/api/v1/ratescan/{start,cancel,status}`,
-`/api/v1/settings` (GET/POST), `/api/v1/modulation`, `/api/v1/sweep`,
-`/api/v1/sweepcont/{start,stop}`, `/api/v1/mqtt`, `/api/v1/alexa`,
-`/api/v1/pins`, `/api/v1/auth`, `/api/v1/ota`, `/api/v1/factory-reset`.
+## REST API (JSON)
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/api/v1/status` | Live snapshot of Wi-Fi, RF tuning, RSSI, capture state, MQTT, OTA slot, and signal count |
+| `GET` | `/api/v1/rooms` | List all configured rooms |
+| `POST` | `/api/v1/rooms` | Add a room (`{"room"}`) |
+| `DELETE` | `/api/v1/rooms?room=` | Delete a room (add `&confirm=1` if the room contains appliances or buttons) |
+| `GET` | `/api/v1/appliances` | List all appliances with their saved frequency, baud rate, modulation, and deviation |
+| `POST` | `/api/v1/appliances` | Create an appliance in a room, snapshotting current RF settings (rejects same-room duplicates) |
+| `POST` | `/api/v1/appliances/select` | Tune the CC1101 immediately to an appliance's stored RF profile & TX power (`{"room","name"}`) |
+| `POST` | `/api/v1/appliances/update` | Update an appliance's name, frequency, baud rate, modulation, deviation, and TX power in place |
+| `POST` | `/api/v1/appliances/rename` | Rename an appliance in place and update all of its saved buttons (`{"room","name","newName"}`) |
+| `DELETE` | `/api/v1/appliances?room=&name=` | Delete an appliance (add `&confirm=1` if it has saved buttons) |
+| `GET` | `/api/v1/signals` | List all rooms, appliances, and saved button signals with raw hex payloads |
+| `POST` | `/api/v1/signals` | Import a raw hex signal (`{"name","room","appliance"?,"data","repeats"}`) |
+| `POST` | `/api/v1/signals/repeats` | Update transmit repeat count for a saved button (`{"name","room","repeats"}`) |
+| `POST` | `/api/v1/signals/rename` | Rename or move a button between rooms/appliances (`{"name","room","newName","newRoom"?,"newAppliance"?}`) |
+| `DELETE` | `/api/v1/signals?room=&name=` | Delete a saved button signal |
+| `POST` | `/api/v1/send` | Transmit a saved signal (auto-tunes CC1101 to its appliance profile first) |
+| `POST` | `/api/v1/capture/start` | Start capturing raw RF bursts from the CC1101 RX FIFO |
+| `POST` | `/api/v1/capture/cancel` | Cancel an active capture or discard the staged buffer |
+| `POST` | `/api/v1/capture/save` | Save the captured signal to NVS (`{"name","room","appliance"}`) |
+| `GET` | `/api/v1/capture/status` | Poll capture state and captured byte count |
+| `POST` | `/api/v1/ratescan/start` | Start Modulation × Baud Rate auto-detect scan (`{"mode":"all\|current","autoApply":true}`) |
+| `POST` | `/api/v1/ratescan/cancel` | Cancel an active auto-detect scan |
+| `GET` | `/api/v1/ratescan/status` | Poll auto-detect progress, live RSSI, and scored candidate table |
+| `GET` / `POST` | `/api/v1/settings` | Read or save/apply RF frequency (MHz) and data rate (kBaud) |
+| `POST` | `/api/v1/modulation` | Set demodulation/modulation mode (`ook`, `2fsk`, `gfsk`) and FSK deviation (kHz) |
+| `POST` | `/api/v1/sweep` | Run a single-shot RSSI spectrum sweep with automatic 0.01 MHz centroid fine-zoom (`{"start","end","step"}`) |
+| `POST` | `/api/v1/sweepcont/start` | Start Continuous Sweep with per-bin baseline subtraction and multi-pass lock averaging |
+| `POST` | `/api/v1/sweepcont/stop` | Stop Continuous Sweep and hold the locked peak frequency |
+| `POST` | `/api/v1/radiotest` | Verify CC1101 SPI identity (`partnum`/`version`) and read live RSSI |
+| `GET` / `POST` | `/api/v1/mqtt` | Read or update Home Assistant MQTT broker settings and reconnect |
+| `POST` | `/api/v1/mqtt/republish` | Re-publish Home Assistant MQTT auto-discovery configs for all rooms and signals |
+| `GET` / `POST` | `/api/v1/alexa` | Read local Hue-emulated voice devices or toggle direct Alexa discovery |
+| `GET` / `POST` | `/api/v1/pins` | Read or remap CC1101 SPI GPIO pins (`SCK/MISO/MOSI/CSN/GDO0`) and TFT toggle (reboots on save) |
+| `GET` / `POST` | `/api/v1/auth` | Read Basic Auth status or set/clear the web dashboard password |
+| `POST` | `/api/v1/ota` | Upload a compiled `firmware.bin` (multipart) to flash over Wi-Fi and reboot |
+| `POST` | `/api/v1/ota/github` | Pull & flash an official Fantxtic `-ota.bin` release directly from GitHub over HTTPS (`{"url"}`) |
+| `POST` | `/api/v1/factory-reset` | Erase all NVS namespaces and reboot into open `Fantxtic-Setup` AP (`{"confirm":true}`) |
 
 ## RF sweep (finding the real frequency)
 
@@ -180,15 +212,21 @@ retailers list 314.92 MHz). The dashboard's **RF Sweep** card steps the CC1101
 across a frequency range, samples RSSI at each step, and draws a bar graph on
 the TFT (peak bin in yellow). The radio then auto-tunes to the peak.
 
-1. Press a preset (304 band 300–320, 433 band 425–445, or wide scans) or set
-   a custom start/end/step.
+1. Press a preset (304 band 300–320, 433 band 425–445, wide scans, or
+   **Fine Zoom ±1 MHz @ 0.01 MHz**) or set a custom start/end/step (down to
+   `0.01 MHz`).
 2. **Press buttons on your remote repeatedly** during the sweep.
-3. The graph holds on the TFT for 15 s; the yellow bar is the strongest bin.
-4. The radio stays tuned to the peak — capture from there, or save it via
-   RF settings.
+3. Whenever a peak rises above the noise floor, Fantxtic automatically runs a
+   **2-tier `0.01 MHz` (10 kHz) fine-zoom** with RSSI-weighted lobe centroid
+   centering, ESP32/CC1101 clock-spur notching, per-bin baseline subtraction,
+   and multi-pass lock averaging in Continuous mode to settle dead-center
+   (e.g. `433.92`, `304.25`, `303.82`, `314.92 MHz`) without bouncing.
+4. The graph holds on the TFT for 15 s; the yellow bar is the strongest bin and
+   the radio stays tuned to the exact zoomed peak.
 
 Limits: 300–348.5 MHz and 387–464 MHz (the CC1101 cannot tune 348.5–387 MHz),
-max 240 bins per sweep, ~2 ms per step. RSSI-only — it shows energy, not decoding.
+step down to `0.01 MHz` (10 kHz), max 240 bins per sweep. RSSI-only — it shows
+energy, not decoding.
 
 ## TFT buttons
 
@@ -205,7 +243,8 @@ max 240 bins per sweep, ~2 ms per step. RSSI-only — it shows energy, not decod
   single burst).
 - Replay sends the captured burst a configurable number of times (default `1`,
   editable per signal) with ~8 ms gaps.
-- Storage: NVS namespace `signals` (up to 36 signals across up to 12 rooms),
+- Storage: NVS namespaces `signals` (up to 36 buttons across up to 12 rooms),
+  `appliances` (up to 24 appliances with saved freq/rate/mod/dev profiles),
   RF settings in `rf`, Wi-Fi credentials in `wifi`, MQTT in `mqtt`, local
   Alexa toggle in `alexa`, Basic Auth in `auth`, and GPIO pin mapping in `pins`.
 

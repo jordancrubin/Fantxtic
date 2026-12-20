@@ -84,6 +84,12 @@ public:
   CC1101::Modulation modulation() const { return mod_; }
   double deviationKhz() const { return devKhz_; }
 
+  // --- transmit power ------------------------------------------------------
+  // CC1101 PATABLE steps: -30, -20, -15, -10, 0, +5, +7, +10 dBm (default +10).
+  static int8_t snapTxPower(int8_t dbm);
+  void setTxPower(int8_t dbm);
+  int8_t txPower() const { return txPower_; }
+
   // --- capture -------------------------------------------------------------
   void startCapture();
   void stopCapture();
@@ -184,8 +190,10 @@ public:
   bool send(const uint8_t* data, size_t len, uint8_t repeats);
 
   // RSSI sweep support (loop task only).
-  int8_t readRssiDbm();  // raw RSSI register in dBm; valid while in RX
-  void enterRx();        // IDLE -> flush -> RX
+  int8_t readRssiDbm();            // raw RSSI register in dBm; valid while in RX
+  void enterRx();                  // IDLE -> flush -> RX
+  void setRxBandwidth(double khz); // temporarily change channel filter for sweep
+  void restoreRxTuning();          // restore normal RX BW + AGC for active mod/rate
 
   // Self-test: read PARTNUM/VERSION identity registers + live RSSI.
   bool selfTest(uint8_t& partnum, uint8_t& version, int8_t& rssiDbm);
@@ -253,6 +261,7 @@ private:
   double drateKb_ = RF_DEFAULT_DRATE_KB;
   CC1101::Modulation mod_ = CC1101::MOD_ASK_OOK;
   double devKhz_ = 25.0;  // FSK deviation (kHz); ignored in OOK mode
+  int8_t txPower_ = 10;   // TX output power in dBm (-30..+10)
   CaptureState capState_ = CaptureState::IDLE;
   uint8_t capBuf_[RF_MAX_PACKET_LEN];
   size_t capLen_ = 0;

@@ -119,7 +119,7 @@ bool Cc1101Radio::begin(double freqMhz, double drateKb,
     Serial.printf("[radio] begin failed: status=%d\n", (int)st);
     return false;
   }
-  radioPtr_->setOutputPower(10);  // max power (~+10 dBm); begin() defaults to 0
+  radioPtr_->setOutputPower(txPower_);  // default max (+10 dBm); begin() defaults to 0
   radioPtr_->setCrc(false);       // raw bytes in/out — no CRC appended/checked
   if (mod_ == CC1101::MOD_2FSK || mod_ == CC1101::MOD_GFSK) {
     radioPtr_->setFrequencyDeviation(devKhz_);
@@ -130,12 +130,42 @@ bool Cc1101Radio::begin(double freqMhz, double drateKb,
   return true;
 }
 
+int8_t Cc1101Radio::snapTxPower(int8_t dbm) {
+  if (dbm <= -30) return -30;
+  if (dbm <= -20) return -20;
+  if (dbm <= -15) return -15;
+  if (dbm <= -10) return -10;
+  if (dbm <= 0)   return 0;
+  if (dbm <= 5)   return 5;
+  if (dbm <= 7)   return 7;
+  return 10;
+}
+
+void Cc1101Radio::setTxPower(int8_t dbm) {
+  txPower_ = snapTxPower(dbm);
+  if (!radioPtr_) return;
+  setStateSafe(CC1101_CMD_IDLE, 0x01, "txp->IDLE");
+  radioPtr_->setOutputPower(txPower_);
+}
+
+void Cc1101Radio::setRxBandwidth(double khz) {
+  if (!radioPtr_) return;
+  setStateSafe(CC1101_CMD_IDLE, 0x01, "bw->IDLE");
+  radioPtr_->setRxBandwidth(khz);
+}
+
+void Cc1101Radio::restoreRxTuning() {
+  if (!radioPtr_) return;
+  setStateSafe(CC1101_CMD_IDLE, 0x01, "restore->IDLE");
+  applyRxTuning(mod_, drateKb_);
+}
+
 void Cc1101Radio::applyRxTuning(CC1101::Modulation mod, double drateKb) {
-  // Narrower RX channel filter than the library's 203 kHz reset default cuts
-  // wideband noise (~3 dB lower floor at 304.25 MHz) while still leaving wide
-  // tolerance for cheap remote crystal drift (+/-30 kHz) and FSK deviation.
+  // 203 kHz RX channel filter (+/-101 kHz) gives generous tolerance for cheap
+  // SAW/LC remote frequency drift (e.g. 303.875-304.25 MHz fan remotes) while
+  // keeping the noise floor well below the 16 dB adaptive capture gate.
   if (mod == CC1101::MOD_ASK_OOK) {
-    radioPtr_->setRxBandwidth(drateKb > 19.2 ? 162.0 : 102.0);
+    radioPtr_->setRxBandwidth(drateKb > 19.2 ? 232.0 : 203.0);
     // TI DN022 OOK AGC tuning:
     //   AGCCTRL2 = 0x04: full LNA/DVGA gain, 33 dB MAGN_TARGET
     //   AGCCTRL1 = 0x00: LNA priority = 0 (DN022 OOK recommendation)
@@ -238,7 +268,7 @@ bool Cc1101Radio::recoverRadio() {
     Serial.printf("[radio] recovery begin failed: status=%d\n", (int)st);
     return false;
   }
-  radioPtr_->setOutputPower(10);
+  radioPtr_->setOutputPower(txPower_);
   radioPtr_->setCrc(false);
   if (mod_ == CC1101::MOD_2FSK || mod_ == CC1101::MOD_GFSK) {
     radioPtr_->setFrequencyDeviation(devKhz_);

@@ -86,8 +86,8 @@ void WebUi::handleRoot(AsyncWebServerRequest* req) {
   static const char PAGE[] PROGMEM = R"rawliteral(<!DOCTYPE html><html><head><meta charset="utf-8"><title>Fantxtic</title><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" type="image/webp" href="/logo.webp?v=2">
 <style>
 body{font-family:system-ui,sans-serif;background:#111418;color:#e6e6e6;margin:0;padding:16px;max-width:720px;margin:0 auto}
-.hdr{display:flex;align-items:center;gap:14px;margin-bottom:14px}
-.hdr img{width:68px;height:68px;border-radius:14px;border:1px solid #2a313c;flex-shrink:0;box-shadow:0 2px 10px rgba(0,0,0,.35)}
+.hdr{display:flex;align-items:center;gap:14px;margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid #2a313c}
+.hdr img{width:64px;height:64px;border-radius:14px;border:1px solid #2a313c;flex-shrink:0;box-shadow:0 2px 10px rgba(0,0,0,.35)}
 .hdr-txt{min-width:0;flex:1}
 h1{font-size:1.45em;margin:0 0 4px}
 .sub{color:#8a93a0;font-size:.85em;margin-bottom:16px;line-height:1.5}
@@ -103,13 +103,13 @@ button:disabled{opacity:.4;cursor:not-allowed}
 input,select{background:#0f1319;border:1px solid #2a313c;color:#e6e6e6;border-radius:6px;padding:7px 9px;font-size:.9em}
 .tab{background:#0f1319;border:1px solid #2a313c;color:#9fb3c8;border-radius:999px;padding:4px 12px;font-size:.82em;cursor:pointer}
 .tab.active{background:#2563eb;border-color:#2563eb;color:#fff}
-.nav{display:flex;gap:8px;margin-bottom:14px;border-bottom:1px solid #2a313c;padding-bottom:10px}
+.nav{display:flex;gap:8px;flex-wrap:wrap}
 .nav-btn{background:#1b2027;border:1px solid #2a313c;color:#9fb3c8;border-radius:8px;padding:8px 18px;font-size:.92em;font-weight:600;cursor:pointer}
 .nav-btn:hover{background:#242b35;color:#e6e6e6}
 .nav-btn.active{background:#2563eb;border-color:#2563eb;color:#fff}
 .room-hdr td{background:#111722;color:#cbd5e1;font-weight:700;font-size:.82em;text-transform:uppercase;letter-spacing:.06em;padding:7px 10px;border-top:2px solid #334155;border-bottom:1px solid #2a313c}
-.room-gap td{height:14px;padding:0;border:none;background:transparent}
-.app-gap td{height:8px;padding:0;border:none;background:transparent}
+.room-gap td{height:28px;padding:0;border:none;background:transparent}
+.app-gap td{height:12px;padding:0;border:none;background:transparent}
 .app-hdr td{background:#161d27;color:#cbd5e1;font-size:.84em;padding:6px 10px;border-top:1px solid #2a313c;border-bottom:1px solid #2a313c}
 .app-hdr.active td{background:#132338;border-left:3px solid #2563eb}
 .sig-indent td:first-child{padding-left:20px}
@@ -128,29 +128,39 @@ th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #2a313c}
 .modal-bg{display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:100;align-items:center;justify-content:center;padding:16px}
 .modal-bg.open{display:flex}
 .modal{background:#1b2027;border:1px solid #2a313c;border-radius:12px;max-width:600px;width:100%;padding:16px 18px;box-shadow:0 12px 40px rgba(0,0,0,.6)}
+.modal-lg{max-width:760px;max-height:92vh;overflow-y:auto}
+.step-box{background:#121720;border:1px solid #2a313c;border-radius:8px;padding:10px 12px;margin-bottom:10px}
+.step-title{font-size:.8em;font-weight:700;color:#93c5fd;text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px}
 .modal-hdr{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
 .modal-hdr h3{margin:0;font-size:1.05em;color:#e6e6e6}
 .ico-btn{background:transparent;border:none;color:#64748b;padding:2px 5px;font-size:.85em;border-radius:4px;cursor:pointer;vertical-align:middle}
 .ico-btn:hover{background:#242b35;color:#e6e6e6}
 .hex-box{font-family:monospace;font-size:.82em;color:#9fb3c8;background:#0f1319;border:1px solid #2a313c;border-radius:6px;padding:10px;word-break:break-all;line-height:1.55;max-height:220px;overflow:auto}
 .badge{display:inline-block;background:#0f1319;border:1px solid #2a313c;border-radius:999px;padding:2px 10px;font-size:.8em;color:#9fb3c8}
+.ant-bar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;background:#121720;border:1px solid #2a313c;border-radius:8px;padding:8px 12px;margin-bottom:12px;font-size:.84em;color:#cbd5e1}
+.mq-grid{display:grid;grid-template-columns:86px minmax(0,1fr) 76px minmax(0,1fr);gap:8px 10px;align-items:center;margin-top:10px}
+.mq-grid label{font-size:.86em;color:#9fb3c8}
+.mq-grid input{width:100%;box-sizing:border-box}
+@media(max-width:540px){.mq-grid{grid-template-columns:86px minmax(0,1fr)}}
 details summary{cursor:pointer;color:#9fb3c8;font-size:.9em}
 label{font-size:.9em;color:#c3cad4}
 </style></head><body>
 <div class="hdr">
  <img src="/logo.webp?v=2" alt="Fantxtic logo">
- <div class="hdr-txt">
-  <div class="sub" id="sub">loading…</div>
+ <div class="nav">
+  <button class="nav-btn active" id="navCap" onclick="showTab('capture')">Device Capture</button>
+  <button class="nav-btn" id="navCfg" onclick="showTab('config')">Config</button>
  </div>
-</div>
-
-<div class="nav">
- <button class="nav-btn active" id="navCap" onclick="showTab('capture')">Device Capture</button>
- <button class="nav-btn" id="navCfg" onclick="showTab('config')">Config</button>
 </div>
 
 <div id="tabCapture">
 <div class="card"><h2>Capture</h2>
+ <div class="ant-bar" id="antBar">
+  <span style="font-weight:700;color:#93c5fd;text-transform:uppercase;font-size:.85em;letter-spacing:.05em">Live Antenna</span>
+  <span id="antTuning">loading…</span>
+  <span class="badge" id="antRssi" title="Press a remote button — RSSI should jump well above -80 dBm">RSSI: —</span>
+  <span class="badge" id="antSigs">0 signals</span>
+ </div>
  <div class="row" style="margin-bottom:8px">
   <label style="font-size:.82em;color:#9fb3c8;min-width:66px">Room</label>
   <select id="capRoom" onchange="onRoomSelect(this)" title="Room"></select>
@@ -159,8 +169,9 @@ label{font-size:.9em;color:#c3cad4}
  </div>
  <div class="row" style="margin-bottom:10px">
   <label style="font-size:.82em;color:#9fb3c8;min-width:66px">Appliance</label>
-  <select id="capApp" onchange="onAppSelect(this)" title="Appliance (stores frequency, baud rate, modulation)"></select>
-  <button class="gray" id="btnAddApp" style="padding:6px 10px;font-size:.82em" onclick="promptAddAppliance(document.getElementById('capApp'))">+ Add Appliance</button>
+  <select id="capApp" onchange="onAppSelect(this)" title="Appliance (stores frequency, baud rate, modulation, TX power)"></select>
+  <button class="green" id="btnAddApp" style="padding:6px 10px;font-size:.82em" onclick="openApplianceModal(false)" title="Add & configure a new appliance">+ Add Appliance</button>
+  <button class="gray" id="btnEditApp" style="padding:6px 10px;font-size:.82em" onclick="if(selectedApp)openApplianceModal(true,selectedRoom,selectedApp)" title="Edit appliance name, frequency, baud rate, modulation, or TX power">Edit</button>
   <button class="red" id="btnDelApp" style="padding:6px 10px;font-size:.82em" onclick="if(selectedApp)deleteAppliance(selectedRoom,selectedApp)" title="Delete selected appliance">Delete Appliance</button>
   <span class="badge" id="capAppRf" style="display:none;color:#93c5fd;border-color:#1e3a8a"></span>
  </div>
@@ -168,8 +179,9 @@ label{font-size:.9em;color:#c3cad4}
   <span class="state idle" id="capState">idle</span>
   <span class="badge" id="capBytes">0 bytes</span>
   <span class="badge" id="capDiag" title="RX FIFO overflow flushes / peak RSSI seen during capture"></span>
-  <button id="btnCap" onclick="toggleCapture()">Start</button>
+  <button id="btnCap" onclick="toggleCapture()" disabled>Start</button>
   <button class="gray" onclick="cancelCapture()">Cancel</button>
+  <span id="capLockHint" style="font-size:.82em;color:#f59e0b">Select or add a configured appliance to enable capture</span>
  </div>
  <div class="row" id="saveRow" style="display:none;margin-top:10px">
   <input id="capName" placeholder="button name (e.g. fan power)" maxlength="16" style="min-width:190px">
@@ -198,60 +210,15 @@ label{font-size:.9em;color:#c3cad4}
 </div>
 
 <div id="tabConfig" style="display:none">
-<div class="card"><h2>Auto-detect (Modulation + Rate)</h2>
- <div class="sub">Cycles through <b>OOK, 2-FSK, and GFSK</b> across 7 baud rates (1.2–38.4 kBaud) while scoring bit balance, pulse widths, and repeating-frame correlation to detect when real data is flowing. Press <b>Auto-detect All</b>, then <b>hold or press a remote button repeatedly</b> (~2×/sec, close range).</div>
- <div class="row">
-  <button class="green" id="btnScanAll" onclick="startScan('all')">Auto-detect All (Mod + Rate)</button>
-  <button id="btnScanCur" onclick="startScan('current')">Scan current mod</button>
-  <button class="gray" id="btnScanStop" onclick="cancelScan()" style="display:none">Stop</button>
-  <label style="font-size:.85em"><input type="checkbox" id="scanAutoApply" checked> Auto-apply if locked</label>
- </div>
- <div id="scanBanner" style="margin-top:8px;font-size:.88em"></div>
- <table id="scanTable" style="display:none;margin-top:10px"><thead><tr><th>Mod</th><th>Rate</th><th>Score</th><th>Verdict</th><th>Bytes</th><th>Peak/Base</th><th>Hex</th><th></th></tr></thead>
- <tbody id="scanRows"></tbody></table>
-</div>
-
-<div class="card"><h2>RF settings</h2>
- <div class="row">
-  <label>Freq <input id="freq" type="number" step="0.01" style="width:110px"> MHz</label>
-  <label>Rate <input id="drate" type="number" step="0.0001" style="width:110px"> kBaud</label>
-  <button onclick="saveSettings()">Save</button>
- </div>
- <div class="row" style="margin-top:8px">
-  <label>Modulation
-   <select id="modSel" style="width:110px">
-    <option value="ook">OOK/ASK</option>
-    <option value="2fsk">2-FSK</option>
-    <option value="gfsk">GFSK</option>
-   </select>
-  </label>
-  <label>Dev <input id="modDev" type="number" step="1" value="25" style="width:80px"> kHz</label>
-  <button onclick="setModulation()">Apply</button>
- </div>
- <div class="sub">If capture/rate-scan returns <b>0 bytes or all-FF garbage</b> but RSSI jumps when you press the remote, the remote is almost certainly <b>FSK</b> — an FSK signal read in OOK mode looks like a constant carrier. Switch to <b>2-FSK</b> (or GFSK), keep dev ≈ 25 kHz, and re-run the rate scan.</div>
-</div>
-
-<div class="card"><h2>RF Sweep</h2>
- <div class="sub">First run <b>Test radio</b> to confirm the CC1101 is alive. Then find the remote's real frequency: press a sweep button, then press remote buttons repeatedly. The peak shows on the TFT (yellow bar) and the radio tunes itself there.</div>
- <div class="row">
-  <button class="gray" onclick="testRadio()">Test radio</button>
-  <button onclick="sweep(300,320,0.25)">304 band (300–320)</button>
-  <button onclick="sweep(425,445,0.25)">433 band (425–445)</button>
-  <button onclick="sweep(300,348,0.5)">300–348 wide</button>
-  <button onclick="sweep(387,464,0.5)">387–464 wide</button>
- </div>
- <div class="row" style="margin-top:8px">
-  <button class="green" onclick="sweepCont(300,464,0.5)">▶ Continuous ALL bands</button>
-  <button class="green" onclick="sweepCont(300,320,0.25)">▶ Cont 300–320</button>
-  <button class="green" onclick="sweepCont(387,464,0.5)">▶ Cont 387–464</button>
-  <button class="gray" onclick="sweepContStop()">■ Stop</button>
- </div>
- <div class="sub">Continuous mode repeats the sweep ~once per second and refreshes the TFT peak live — hold a remote button down and watch the yellow peak settle on the real frequency. <b>ALL bands</b> alternates passes over 300–348.5 and 387–464 MHz (the CC1101 cannot tune 348.5–387). Auto-stops after 2 minutes.</div>
- <div class="row" style="margin-top:8px">
-  <label>Start <input id="swStart" type="number" step="0.25" value="300" style="width:90px"> MHz</label>
-  <label>End <input id="swEnd" type="number" step="0.25" value="320" style="width:90px"> MHz</label>
-  <label>Step <input id="swStep" type="number" step="0.05" value="0.25" style="width:80px"> MHz</label>
-  <button class="gray" onclick="sweepCustom()">Custom sweep</button>
+<div class="card"><h2>Network &amp; Wi-Fi</h2>
+ <div class="row" style="justify-content:space-between">
+  <div class="row">
+   <span class="badge" id="cfgWifiIp" style="color:#93c5fd;border-color:#1e3a8a">IP: loading…</span>
+   <span class="badge" id="cfgWifiRssi">Wi-Fi: —</span>
+   <span class="badge" id="cfgWifiAp">Setup AP: 192.168.4.1</span>
+   <span class="badge" id="cfgStorage">Storage: —</span>
+  </div>
+  <a href="/cfg" style="background:#374151;color:#fff;padding:6px 12px;border-radius:6px;text-decoration:none;font-size:.85em">Wi-Fi Setup</a>
  </div>
 </div>
 
@@ -270,17 +237,19 @@ label{font-size:.9em;color:#c3cad4}
   <label><input type="checkbox" id="mqEn"> Enable MQTT</label>
   <span class="badge" id="mqState">disabled</span>
  </div>
- <div class="row" style="margin-top:8px">
-  <label>Broker <input id="mqHost" placeholder="192.168.x.x" style="width:150px"></label>
-  <label>Port <input id="mqPort" type="number" value="1883" style="width:74px"></label>
- </div>
- <div class="row" style="margin-top:8px">
-  <label>User <input id="mqUser" placeholder="(optional)" style="width:130px"></label>
-  <label>Pass <input id="mqPass" type="password" placeholder="(unchanged)" style="width:130px"></label>
- </div>
- <div class="row" style="margin-top:8px">
-  <label>Base topic <input id="mqBase" value="fantxtic" style="width:110px"></label>
-  <label>HA prefix <input id="mqHa" value="homeassistant" style="width:130px"></label>
+ <div class="mq-grid">
+  <label for="mqHost">Broker</label>
+  <input id="mqHost" placeholder="192.168.x.x">
+  <label for="mqPort">Port</label>
+  <input id="mqPort" type="number" value="1883">
+  <label for="mqUser">User</label>
+  <input id="mqUser" placeholder="(optional)">
+  <label for="mqPass">Pass</label>
+  <input id="mqPass" type="password" placeholder="(unchanged)">
+  <label for="mqBase">Base topic</label>
+  <input id="mqBase" value="fantxtic">
+  <label for="mqHa">HA prefix</label>
+  <input id="mqHa" value="homeassistant">
  </div>
  <div class="row" style="margin-top:10px">
   <button class="green" onclick="saveMqtt()">Save &amp; Connect</button>
@@ -304,6 +273,7 @@ label{font-size:.9em;color:#c3cad4}
   <button class="green" onclick="savePins()">Save Pins &amp; Reboot</button>
   <button class="gray" onclick="pinPreset(25,26,27,32,33,true)">T-Display Default</button>
   <button class="gray" onclick="pinPreset(18,19,23,5,4,false)">ESP32 Std VSPI (Headless)</button>
+  <button class="gray" onclick="testRadio()">Test Radio (CC1101)</button>
  </div>
  <div class="sub" style="margin-top:8px;margin-bottom:0"><b>Tip:</b> Set <code>GDO0</code> to <code>-1</code> if unwired. Send <code>resetpins</code> over USB Serial (115200) anytime to restore defaults.</div>
 </div>
@@ -327,6 +297,11 @@ label{font-size:.9em;color:#c3cad4}
 
 <div class="card"><h2>Firmware Update (OTA)</h2>
  <div class="sub" id="otaInfo">Select a compiled <code>firmware.bin</code> to update over Wi-Fi (no USB required).</div>
+ <div class="row" style="margin-bottom:10px">
+  <button class="gray" id="btnChkUpd" onclick="checkForUpdate(false)">Check for Updates</button>
+  <span id="updStatus" style="font-size:.86em;color:#8a93a0"></span>
+ </div>
+ <div id="updBox" style="display:none;margin-bottom:10px;padding:10px 12px;border-radius:8px;background:#0f1319;border:1px solid #2a313c;font-size:.86em;line-height:1.55"></div>
  <div class="row">
   <input type="file" id="otaFile" accept=".bin,application/octet-stream">
   <button class="green" id="btnOta" onclick="uploadOta()">Upload &amp; Flash</button>
@@ -347,7 +322,7 @@ label{font-size:.9em;color:#c3cad4}
 </div>
 
 <div id="log"></div>
-<footer class="ftr">v1.1 · <a href="https://www.youtube.com/@rubin-tech" target="_blank" rel="noopener">Rubintech 2026</a></footer>
+<footer class="ftr">v1.2 · <a href="https://www.youtube.com/@rubin-tech" target="_blank" rel="noopener">Rubintech 2026</a></footer>
 
 <div class="modal-bg" id="sigModal" onclick="if(event.target===this)closeInspect()">
  <div class="modal">
@@ -373,6 +348,105 @@ label{font-size:.9em;color:#c3cad4}
   </div>
  </div>
 </div>
+
+<div class="modal-bg" id="appModal" onclick="if(event.target===this)closeApplianceModal()">
+ <div class="modal modal-lg">
+  <div class="modal-hdr">
+   <h3 id="amTitle">Add Appliance</h3>
+   <div class="row" style="gap:6px">
+    <span class="badge" id="amRssi">RSSI: —</span>
+    <button class="gray" style="padding:4px 10px" onclick="closeApplianceModal()">&times;</button>
+   </div>
+  </div>
+
+  <div class="step-box">
+   <div class="step-title">1. Appliance Identity</div>
+   <div class="row">
+    <span class="badge" id="amRoomBadge" style="color:#93c5fd;border-color:#1e3a8a">Room: —</span>
+    <input id="amName" maxlength="24" placeholder="e.g. Ceiling Fan / Light" style="flex:1;min-width:190px" oninput="validateApplianceModal()">
+   </div>
+   <div class="row" id="amCopyRow" style="display:none;margin-top:8px">
+    <label for="amCopyFrom" style="font-size:.82em;color:#9fb3c8">Copy RF settings from</label>
+    <select id="amCopyFrom" style="flex:1;min-width:210px" onchange="copyFromAppliance(this)"></select>
+   </div>
+   <div id="amNameErr" style="display:none;margin-top:6px;font-size:.82em;color:#ef4444"></div>
+  </div>
+
+  <div class="step-box">
+   <div class="step-title">2. Frequency (Find with RF Sweep or Enter Directly)</div>
+   <div class="row" style="margin-bottom:8px">
+    <label>Freq <input id="amFreq" type="number" step="0.01" placeholder="304.25" style="width:110px" oninput="validateApplianceModal()"> MHz</label>
+    <button class="gray" style="padding:5px 10px;font-size:.82em" onclick="applyModalFreq()">Tune Radio</button>
+    <span class="badge" id="amSweepMsg" style="color:#9fb3c8"></span>
+   </div>
+   <div class="row" style="margin-bottom:6px">
+    <button class="green" style="padding:5px 10px;font-size:.82em" onclick="sweepCont(300,320,0.25)">▶ Cont 300–320</button>
+    <button class="green" style="padding:5px 10px;font-size:.82em" onclick="sweepCont(300,464,0.5)">▶ Cont ALL bands</button>
+    <button class="green" style="padding:5px 10px;font-size:.82em" onclick="sweepCont(387,464,0.5)">▶ Cont 387–464</button>
+    <button class="gray" style="padding:5px 10px;font-size:.82em" onclick="sweepContStop()">■ Stop</button>
+   </div>
+   <div class="row" style="margin-bottom:6px">
+    <button style="padding:5px 10px;font-size:.82em" onclick="sweep(300,320,0.25)">304 band</button>
+    <button style="padding:5px 10px;font-size:.82em" onclick="sweep(425,445,0.25)">433 band</button>
+    <button style="padding:5px 10px;font-size:.82em" onclick="sweepFineZoom()">Fine Zoom (±1 MHz @ 0.01)</button>
+   </div>
+   <details style="margin-top:4px"><summary style="font-size:.82em">Custom sweep range</summary>
+    <div class="row" style="margin-top:6px">
+     <label style="font-size:.82em">Start <input id="swStart" type="number" step="0.01" value="300" style="width:80px"> MHz</label>
+     <label style="font-size:.82em">End <input id="swEnd" type="number" step="0.01" value="320" style="width:80px"> MHz</label>
+     <label style="font-size:.82em">Step <input id="swStep" type="number" step="0.01" min="0.01" value="0.05" style="width:70px"> MHz</label>
+     <button class="gray" style="padding:5px 10px;font-size:.82em" onclick="sweepCustom()">Run</button>
+    </div>
+   </details>
+  </div>
+
+  <div class="step-box">
+   <div class="step-title">3. Modulation, Baud Rate &amp; TX Power</div>
+   <div class="row" style="margin-bottom:8px">
+    <label>Mod
+     <select id="amMod" style="width:105px" onchange="validateApplianceModal()">
+      <option value="0">OOK/ASK</option>
+      <option value="1">2-FSK</option>
+      <option value="2">GFSK</option>
+     </select>
+    </label>
+    <label>Rate <input id="amDrate" type="number" step="0.0001" placeholder="9.6" style="width:100px" oninput="validateApplianceModal()"> kBaud</label>
+    <label id="amDevWrap" style="display:none">Dev <input id="amDev" type="number" step="1" value="25" style="width:68px" oninput="validateApplianceModal()"> kHz</label>
+    <label>TX Power
+     <select id="amTxp" style="width:136px" onchange="validateApplianceModal()" title="CC1101 transmit power (+10 dBm is hardware maximum)">
+      <option value="10">+10 dBm (Max)</option>
+      <option value="7">+7 dBm (High)</option>
+      <option value="5">+5 dBm (Med)</option>
+      <option value="0">0 dBm (Short)</option>
+      <option value="-10">-10 dBm</option>
+      <option value="-15">-15 dBm</option>
+      <option value="-20">-20 dBm</option>
+      <option value="-30">-30 dBm (Min)</option>
+     </select>
+    </label>
+   </div>
+   <div class="row">
+    <button class="green" id="btnScanAll" style="padding:5px 10px;font-size:.82em" onclick="startScan('all')">Auto-detect All (Mod + Rate)</button>
+    <button id="btnScanCur" style="padding:5px 10px;font-size:.82em" onclick="startScan('current')">Scan current mod</button>
+    <button class="gray" id="btnScanStop" style="padding:5px 10px;font-size:.82em;display:none" onclick="cancelScan()">Stop</button>
+    <label style="font-size:.82em"><input type="checkbox" id="scanAutoApply" checked> Auto-fill if locked</label>
+   </div>
+   <div id="scanBanner" style="margin-top:8px;font-size:.85em"></div>
+   <div style="overflow-x:auto">
+    <table id="scanTable" style="display:none;margin-top:8px;font-size:.82em"><thead><tr><th>Mod</th><th>Rate</th><th>Score</th><th>Verdict</th><th>Bytes</th><th>Peak/Base</th><th>Hex</th><th></th></tr></thead>
+    <tbody id="scanRows"></tbody></table>
+   </div>
+  </div>
+
+  <div class="row" style="justify-content:space-between;margin-top:10px">
+   <span id="amReady" style="font-size:.84em;color:#f59e0b"></span>
+   <div class="row">
+    <button class="gray" onclick="closeApplianceModal()">Cancel</button>
+    <button class="green" id="btnSaveApp" onclick="saveApplianceModal()" disabled>Save Appliance</button>
+   </div>
+  </div>
+ </div>
+</div>
 <script>
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function log(m){document.getElementById('log').innerText=m;}
@@ -385,10 +459,20 @@ let selectedRoom='';
 let selectedApp='';
 let activeRoomTab='All';
 let lastSignalsList=[];
+function isValidRfFreq(f){
+ return (f>=300.0&&f<=348.5)||(f>=387.0&&f<=464.0);
+}
+function isAppReady(a){
+ return !!(a&&isValidRfFreq(Number(a.freq))&&Number(a.drate)>=0.6&&Number(a.drate)<=500&&a.mod>=0&&a.mod<=2);
+}
+function fmtTxp(p){
+ const n=(p===undefined||p===null)?10:Number(p);
+ return (n>0?'+':'')+n+' dBm';
+}
 function fmtAppRf(a){
  if(!a)return '';
  const m=a.mod===1?'2-FSK':a.mod===2?'GFSK':'OOK';
- return Number(a.freq).toFixed(2)+' MHz \u00b7 '+Number(a.drate).toFixed(1)+' kB \u00b7 '+m;
+ return Number(a.freq).toFixed(2)+' MHz \u00b7 '+Number(a.drate).toFixed(1)+' kB \u00b7 '+m+' \u00b7 '+fmtTxp(a.txPower);
 }
 function appsInRoom(rm){
  return allAppliances.filter(a=>(a.room||'Lab')===rm);
@@ -499,6 +583,13 @@ function syncApplianceControls(){
   });
   sel.value=selectedApp;
  });
+ const cur=selectedApp?findApp(selectedRoom,selectedApp):null;
+ const ready=!!(selectedRoom&&cur&&isAppReady(cur));
+ const eab=document.getElementById('btnEditApp');
+ if(eab){
+  eab.disabled=!cur;
+  eab.title=cur?'Edit "'+cur.name+'" RF settings or name':'Select an appliance to edit';
+ }
  const dab=document.getElementById('btnDelApp');
  if(dab){
   dab.disabled=!selectedApp;
@@ -506,7 +597,6 @@ function syncApplianceControls(){
  }
  const rfBadge=document.getElementById('capAppRf');
  if(rfBadge){
-  const cur=selectedApp?findApp(selectedRoom,selectedApp):null;
   if(cur){
    rfBadge.style.display='';
    rfBadge.textContent=fmtAppRf(cur);
@@ -515,15 +605,30 @@ function syncApplianceControls(){
    rfBadge.style.display='none';
   }
  }
+ const capBtn=document.getElementById('btnCap');
+ const capSt=document.getElementById('capState')?document.getElementById('capState').innerText:'idle';
+ if(capBtn){
+  capBtn.disabled=(!ready&&capSt!=='capturing');
+  capBtn.title=ready?'Start capturing for "'+selectedRoom+' / '+selectedApp+'"':'Select or add a configured appliance (freq, baud rate, modulation) first';
+ }
+ const lockHint=document.getElementById('capLockHint');
+ if(lockHint){
+  if(ready){
+   lockHint.style.display='none';
+  }
+  else{
+   lockHint.style.display='';
+   lockHint.textContent=!selectedRoom?'Add a Room and Appliance to enable capture':'Select or add a configured Appliance to enable capture';
+  }
+ }
  const sb=document.getElementById('btnSaveCap');
  const sh=document.getElementById('saveHint');
- const canSave=!!(selectedRoom&&selectedApp);
  if(sb){
-  sb.disabled=!canSave;
-  sb.title=canSave?'Save button into "'+selectedRoom+' / '+selectedApp+'"':'Select or add a Room and Appliance to save';
+  sb.disabled=!ready;
+  sb.title=ready?'Save button into "'+selectedRoom+' / '+selectedApp+'"':'Select or add a configured Room and Appliance to save';
  }
  if(sh){
-  if(!canSave){
+  if(!ready){
    sh.style.display='';
    sh.textContent=!selectedRoom?'Add a Room & Appliance to save':'Select or add an Appliance to save';
   }
@@ -559,10 +664,16 @@ async function deleteRoom(rm){
  if(!rm)return;
  const sigs=lastSignalsList.filter(s=>(s.room||'Lab')===rm).length;
  const apps=appsInRoom(rm).length;
- let msg='Delete room "'+rm+'"?';
- if(sigs||apps)msg='Delete room "'+rm+'" along with '+apps+' appliance(s) and '+sigs+' saved button(s)?';
- if(!confirm(msg))return;
- const res=await api('/api/v1/rooms?room='+encodeURIComponent(rm),{method:'DELETE'});
+ let needConfirm=false;
+ if(sigs||apps){
+  needConfirm=true;
+  const typed=prompt('WARNING: This permanently deletes room "'+rm+'", '+apps+' appliance(s), and '+sigs+' saved button(s).\n\nType "'+rm+'" to confirm:');
+  if(typed!==rm){log('Delete room cancelled.');return;}
+ }
+ else{
+  if(!confirm('Delete empty room "'+rm+'"?'))return;
+ }
+ const res=await api('/api/v1/rooms?room='+encodeURIComponent(rm)+(needConfirm?'&confirm=1':''),{method:'DELETE'});
  if(res.ok){
   allRooms=res.rooms||[];
   allAppliances=allAppliances.filter(a=>(a.room||'Lab')!==rm);
@@ -580,30 +691,197 @@ async function deleteRoom(rm){
   log('Delete room failed: '+(res.error||'cannot delete'));
  }
 }
-async function promptAddAppliance(targetSel){
- if(!selectedRoom){log('Add a room first.');return;}
- const raw=prompt('New appliance in "'+selectedRoom+'" (e.g. Ceiling Fan/Light — saves current freq, baud rate & modulation):');
- if(!raw||!raw.trim()){
-  if(targetSel)targetSel.value=selectedApp;
-  return;
+let amMode='add';
+let amRoom='';
+let amOrigName='';
+let amSweepStarted=false;
+let amSweepArmed=false;
+let amScanArmed=false;
+let amLastSweepPeak='';
+let amLastScanLockedSig='';
+function isAppModalOpen(){
+ const m=document.getElementById('appModal');
+ return !!(m&&m.classList.contains('open'));
+}
+function openApplianceModal(isEdit,rm,name){
+ const targetRoom=rm||selectedRoom;
+ if(!targetRoom){log('Add a room first.');return;}
+ amMode=isEdit?'edit':'add';
+ amRoom=targetRoom;
+ amOrigName=isEdit?(name||''):'';
+ amSweepStarted=false;
+ amSweepArmed=false;
+ amScanArmed=false;
+ amLastSweepPeak='';
+ amLastScanLockedSig='';
+ const existing=isEdit?findApp(targetRoom,amOrigName):null;
+ document.getElementById('amTitle').textContent=isEdit?('Edit Appliance \u2014 '+targetRoom+' / '+amOrigName):('Add Appliance in "'+targetRoom+'"');
+ document.getElementById('amRoomBadge').textContent='Room: '+targetRoom;
+ document.getElementById('amName').value=existing?existing.name:'';
+ document.getElementById('amFreq').value=existing?Number(existing.freq).toFixed(2):'';
+ document.getElementById('amDrate').value=existing?Number(existing.drate).toFixed(4).replace(/0+$/,'').replace(/\.$/,''):'';
+ document.getElementById('amMod').value=existing?String(existing.mod):'0';
+ document.getElementById('amDev').value=existing?Number(existing.dev||25).toFixed(0):'25';
+ document.getElementById('amTxp').value=existing?String(existing.txPower!==undefined?existing.txPower:10):'10';
+ const copyRow=document.getElementById('amCopyRow');
+ const copySel=document.getElementById('amCopyFrom');
+ if(copyRow&&copySel){
+  if(!isEdit&&allAppliances.length>0){
+   copySel.innerHTML='';
+   const ph=document.createElement('option');
+   ph.value='';ph.textContent='(Start fresh — or pick an existing appliance to copy)';
+   copySel.appendChild(ph);
+   allAppliances.forEach((a,idx)=>{
+    const o=document.createElement('option');
+    o.value=String(idx);
+    o.textContent=(a.room||'Lab')+' / '+a.name+' ('+fmtAppRf(a)+')';
+    copySel.appendChild(o);
+   });
+   copySel.value='';
+   copyRow.style.display='';
+  }
+  else{
+   copyRow.style.display='none';
+  }
  }
- const name=raw.trim();
- const res=await api('/api/v1/appliances',{
-  method:'POST',
-  headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({room:selectedRoom,name:name})
- });
- if(res.ok){
-  if(res.appliances)allAppliances=res.appliances;
-  selectedApp=name;
-  syncApplianceControls();
-  renderSignals();
-  const a=findApp(selectedRoom,name);
-  log('Created appliance "'+selectedRoom+' / '+name+'"'+(a?' ('+fmtAppRf(a)+')':''));
+ const ms=document.getElementById('amSweepMsg');
+ ms.style.color='#9fb3c8';
+ ms.textContent='Run sweep or enter MHz';
+ document.getElementById('scanBanner').innerHTML='';
+ document.getElementById('scanRows').innerHTML='';
+ document.getElementById('scanTable').style.display='none';
+ document.getElementById('btnScanAll').disabled=false;
+ document.getElementById('btnScanCur').disabled=false;
+ document.getElementById('btnScanStop').style.display='none';
+ document.getElementById('btnSaveApp').textContent=isEdit?'Save Changes':'Save Appliance';
+ // Clear any prior completed rate-scan state on the device so this modal starts fresh.
+ api('/api/v1/ratescan/cancel',{method:'POST'}).catch(()=>{});
+ validateApplianceModal();
+ document.getElementById('appModal').classList.add('open');
+ setTimeout(()=>document.getElementById('amName').focus(),50);
+}
+function copyFromAppliance(sel){
+ if(!sel||sel.value==='')return;
+ const a=allAppliances[parseInt(sel.value,10)];
+ if(!a)return;
+ document.getElementById('amFreq').value=Number(a.freq).toFixed(2);
+ document.getElementById('amDrate').value=Number(a.drate).toFixed(4).replace(/0+$/,'').replace(/\.$/,'');
+ document.getElementById('amMod').value=String(a.mod);
+ document.getElementById('amDev').value=Number(a.dev||25).toFixed(0);
+ document.getElementById('amTxp').value=String(a.txPower!==undefined?a.txPower:10);
+ const nameEl=document.getElementById('amName');
+ if(!nameEl.value.trim()){
+  const taken=appsInRoom(amRoom).some(x=>x.name.toLowerCase()===a.name.toLowerCase());
+  if(!taken)nameEl.value=a.name;
+ }
+ const ms=document.getElementById('amSweepMsg');
+ if(ms){
+  ms.style.color='#93c5fd';
+  ms.textContent='Copied RF profile from '+(a.room||'Lab')+' / '+a.name;
+ }
+ validateApplianceModal();
+}
+function closeApplianceModal(){
+ const m=document.getElementById('appModal');
+ if(m)m.classList.remove('open');
+ const hadScan=amScanArmed;
+ amSweepArmed=false;
+ amScanArmed=false;
+ if(amSweepStarted){
+  amSweepStarted=false;
+  api('/api/v1/sweepcont/stop',{method:'POST'}).catch(()=>{});
+ }
+ const bStop=document.getElementById('btnScanStop');
+ if(hadScan||(bStop&&bStop.style.display!=='none')){
+  api('/api/v1/ratescan/cancel',{method:'POST'}).catch(()=>{});
+ }
+}
+function validateApplianceModal(){
+ const name=document.getElementById('amName').value.trim();
+ const freq=parseFloat(document.getElementById('amFreq').value);
+ const drate=parseFloat(document.getElementById('amDrate').value);
+ const mod=parseInt(document.getElementById('amMod').value,10);
+ const txp=parseInt(document.getElementById('amTxp').value,10);
+ const devWrap=document.getElementById('amDevWrap');
+ if(devWrap)devWrap.style.display=(mod===1||mod===2)?'':'none';
+
+ const nameValid=/^[A-Za-z0-9 _\-\/&]{1,24}$/.test(name);
+ const dup=name&&appsInRoom(amRoom).some(a=>a.name.toLowerCase()===name.toLowerCase()&&!(amMode==='edit'&&a.name.toLowerCase()===amOrigName.toLowerCase()));
+ const nameErr=document.getElementById('amNameErr');
+ if(dup){
+  nameErr.style.display='';
+  nameErr.textContent='An appliance named "'+name+'" already exists in "'+amRoom+'".';
+ }
+ else if(name&&!nameValid){
+  nameErr.style.display='';
+  nameErr.textContent='Allowed characters: A-Z, a-z, 0-9, space, _ - / & (max 24).';
  }
  else{
-  if(targetSel)targetSel.value=selectedApp;
-  log('Add appliance failed: '+(res.error||'bad name (A-Z a-z 0-9 _- / &, max 24)'));
+  nameErr.style.display='none';
+ }
+
+ const freqOk=isValidRfFreq(freq);
+ const rateOk=(drate>=0.6&&drate<=500.0);
+ const modOk=(mod===0||mod===1||mod===2);
+ const allOk=(nameValid&&!dup&&freqOk&&rateOk&&modOk);
+
+ const readyEl=document.getElementById('amReady');
+ if(allOk){
+  readyEl.style.color='#22c55e';
+  readyEl.textContent='\u2713 Ready: '+freq.toFixed(2)+' MHz \u00b7 '+drate+' kB \u00b7 '+modLabel(mod)+' \u00b7 '+fmtTxp(txp);
+ }
+ else{
+  const missing=[];
+  if(!nameValid||dup)missing.push('unique name');
+  if(!freqOk)missing.push('frequency (300\u2013348.5 or 387\u2013464 MHz)');
+  if(!rateOk)missing.push('baud rate (0.6\u2013500 kB)');
+  readyEl.style.color='#f59e0b';
+  readyEl.textContent='Required before saving: '+missing.join(', ');
+ }
+ document.getElementById('btnSaveApp').disabled=!allOk;
+ return allOk;
+}
+async function applyModalFreq(){
+ const f=parseFloat(document.getElementById('amFreq').value);
+ if(!isValidRfFreq(f)){log('Enter a valid frequency (300\u2013348.5 or 387\u2013464 MHz).');return;}
+ const d=parseFloat(document.getElementById('amDrate').value)||9.6;
+ const m=parseInt(document.getElementById('amMod').value,10)||0;
+ const dev=parseFloat(document.getElementById('amDev').value)||25;
+ const txp=parseInt(document.getElementById('amTxp').value,10);
+ const r=await api('/api/v1/settings',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({freq:f,drate:d,mod:m,dev:dev,txPower:isNaN(txp)?10:txp})});
+ log(r.ok?'Tuned CC1101 to '+f.toFixed(2)+' MHz.':'Tune failed: '+(r.error||''));
+}
+async function saveApplianceModal(){
+ if(!validateApplianceModal())return;
+ const name=document.getElementById('amName').value.trim();
+ const freq=parseFloat(document.getElementById('amFreq').value);
+ const drate=parseFloat(document.getElementById('amDrate').value);
+ const mod=parseInt(document.getElementById('amMod').value,10);
+ const dev=parseFloat(document.getElementById('amDev').value)||25;
+ const txp=parseInt(document.getElementById('amTxp').value,10);
+ const btn=document.getElementById('btnSaveApp');
+ btn.disabled=true;
+ const url=(amMode==='edit')?'/api/v1/appliances/update':'/api/v1/appliances';
+ const body=(amMode==='edit')
+  ?{room:amRoom,name:amOrigName,newName:name,freq:freq,drate:drate,mod:mod,dev:dev,txPower:isNaN(txp)?10:txp}
+  :{room:amRoom,name:name,freq:freq,drate:drate,mod:mod,dev:dev,txPower:isNaN(txp)?10:txp};
+ const res=await api(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ if(res.ok){
+  if(res.appliances)allAppliances=res.appliances;
+  selectedRoom=amRoom;
+  selectedApp=name;
+  closeApplianceModal();
+  syncRoomControls();
+  renderSignals(true);
+  refreshSignals(true);
+  setTimeout(refresh,350);
+  log((amMode==='edit'?'Updated':'Created')+' appliance "'+amRoom+' / '+name+'" ('+freq.toFixed(2)+' MHz \u00b7 '+drate+' kB \u00b7 '+modLabel(mod)+' \u00b7 '+fmtTxp(txp)+') \u2014 ready to capture!');
+ }
+ else{
+  btn.disabled=false;
+  alert('Save appliance failed: '+(res.error||'invalid settings'));
+  log('Save appliance failed: '+(res.error||''));
  }
 }
 async function selectAppliance(rm,name,scrollTop){
@@ -630,10 +908,16 @@ async function selectAppliance(rm,name,scrollTop){
 }
 async function deleteAppliance(rm,name){
  const cnt=lastSignalsList.filter(s=>(s.room||'Lab')===rm&&(s.appliance||'')===name).length;
- let msg='Delete appliance "'+rm+' / '+name+'"?';
- if(cnt)msg='Delete appliance "'+rm+' / '+name+'" and its '+cnt+' saved button(s)?';
- if(!confirm(msg))return;
- const res=await api('/api/v1/appliances?room='+encodeURIComponent(rm)+'&name='+encodeURIComponent(name),{method:'DELETE'});
+ let needConfirm=false;
+ if(cnt){
+  needConfirm=true;
+  const typed=prompt('WARNING: This permanently deletes appliance "'+rm+' / '+name+'" AND all '+cnt+' saved button(s).\n\nType "'+name+'" to confirm:');
+  if(typed!==name){log('Delete appliance cancelled.');return;}
+ }
+ else{
+  if(!confirm('Delete empty appliance "'+rm+' / '+name+'"?'))return;
+ }
+ const res=await api('/api/v1/appliances?room='+encodeURIComponent(rm)+'&name='+encodeURIComponent(name)+(needConfirm?'&confirm=1':''),{method:'DELETE'});
  if(res.ok){
   if(selectedRoom===rm&&selectedApp===name)selectedApp='';
   allAppliances=allAppliances.filter(a=>!((a.room||'Lab')===rm&&a.name===name));
@@ -655,26 +939,76 @@ function onRoomSelect(sel){
  syncRoomControls();
 }
 function onAppSelect(sel){
- if(sel.value==='__add__'){promptAddAppliance(sel);return;}
+ if(sel.value==='__add__'){openApplianceModal(false);return;}
  selectedApp=sel.value;
  ['capApp','impApp'].forEach(id=>{const s=document.getElementById(id);if(s&&s!==sel)s.value=selectedApp;});
  syncApplianceControls();
  renderSignals();
  if(selectedApp)selectAppliance(selectedRoom,selectedApp,false);
 }
-document.addEventListener('DOMContentLoaded',()=>{
-  ['freq','drate','modSel','modDev'].forEach(id=>document.getElementById(id).addEventListener('input',()=>settingsTouched=true));
-});
 
 async function refresh(){
  try{
   const d=await api('/api/v1/status');
   const w=d.wifi;
-  document.getElementById('sub').innerText=
-   (w.connected?w.ip+' ('+w.rssi+' dBm)':'Setup AP: '+w.apIp)
-   +'  |  RF: '+d.rf.freq.toFixed(2)+' MHz @ '+d.rf.drate.toFixed(4)+' kBaud ['+(d.rf.modulation===1?'2-FSK':d.rf.modulation===2?'GFSK':'OOK')+']  |  signals: '+d.signals
-   +'\nRF RSSI: '+d.rf.rssi+' dBm  (press a remote button — it should jump well above -80)'
-   +(d.rf.sweepCont?'   [CONTINUOUS SWEEP RUNNING]':'');
+  const ipEl=document.getElementById('cfgWifiIp');
+  const wrEl=document.getElementById('cfgWifiRssi');
+  const apEl=document.getElementById('cfgWifiAp');
+  if(ipEl)ipEl.textContent=w.connected?('IP: '+w.ip):('AP Only: '+w.apIp);
+  if(wrEl){
+   wrEl.textContent=w.connected?('Wi-Fi: '+w.rssi+' dBm'):'Wi-Fi: disconnected';
+   wrEl.style.color=w.connected?(w.rssi>=-65?'#22c55e':w.rssi>=-78?'#f59e0b':'#ef4444'):'#8a93a0';
+  }
+  if(apEl)apEl.textContent='Setup AP: '+w.apIp;
+  const stEl=document.getElementById('cfgStorage');
+  if(stEl&&d.storage&&d.storage.total>0){
+   const pct=Math.round(d.storage.used*100/d.storage.total);
+   stEl.textContent='Storage: '+d.signals+'/'+(d.storage.maxSignals||48)+' signals ('+pct+'% NVS)';
+   stEl.style.color=pct>=90?'#ef4444':pct>=75?'#f59e0b':'#9fb3c8';
+  }
+  const atEl=document.getElementById('antTuning');
+  const arEl=document.getElementById('antRssi');
+  const asEl=document.getElementById('antSigs');
+  if(atEl){
+   atEl.textContent=d.rf.freq.toFixed(2)+' MHz @ '+d.rf.drate.toFixed(4).replace(/0+$/,'').replace(/\.$/,'')+' kBaud · '
+    +(d.rf.modulation===1?'2-FSK':d.rf.modulation===2?'GFSK':'OOK')+' · '+fmtTxp(d.rf.txPower)
+    +(d.rf.sweepCont?'  [SWEEP RUNNING]':'');
+  }
+  if(arEl){
+   arEl.textContent='RSSI: '+d.rf.rssi+' dBm';
+   arEl.style.color=d.rf.rssi>=-80?'#22c55e':'#9fb3c8';
+   arEl.style.borderColor=d.rf.rssi>=-80?'#15803d':'#2a313c';
+  }
+  if(asEl)asEl.textContent=d.signals+' signal'+(d.signals===1?'':'s');
+  if(isAppModalOpen()){
+   const mr=document.getElementById('amRssi');
+   if(mr)mr.textContent='RSSI: '+d.rf.rssi+' dBm';
+   if(amSweepArmed){
+    const ms=document.getElementById('amSweepMsg');
+    if(ms){
+     if(d.rf.sweepCont){
+      ms.style.color='#22c55e';
+      ms.textContent=(d.last&&d.last.action&&/^sweep /i.test(d.last.action))?d.last.action:'Sweeping\u2026 hold remote button';
+     }
+     else if(d.last&&d.last.action&&/^sweep (peak|lock)/i.test(d.last.action)){
+      ms.style.color='#22c55e';
+      ms.textContent=d.last.action;
+     }
+    }
+    if(d.last&&d.last.action&&/^sweep (peak|lock)/i.test(d.last.action)){
+     const fStr=d.rf.freq.toFixed(2);
+     const sig=d.last.action+'|'+fStr;
+     if(sig!==amLastSweepPeak){
+      amLastSweepPeak=sig;
+      const fi=document.getElementById('amFreq');
+      if(fi&&document.activeElement!==fi){
+       fi.value=fStr;
+       validateApplianceModal();
+      }
+     }
+    }
+   }
+  }
   const st=d.capture.state;
   const el=document.getElementById('capState');
   el.innerText=st; el.className='state '+st;
@@ -758,14 +1092,13 @@ async function refresh(){
   // refresh, the firmware is wedged (frozen task) — say so loudly.
   if(lastLoopMs>=0&&d.loopMs===lastLoopMs)log('⚠ STALE: device loop is frozen — power-cycle the board');
   lastLoopMs=d.loopMs;
-  if(!settingsTouched){
-   document.getElementById('freq').value=d.rf.freq.toFixed(2);
-   document.getElementById('drate').value=d.rf.drate.toFixed(4);
-   document.getElementById('modSel').value=d.rf.modulation===1?'2fsk':d.rf.modulation===2?'gfsk':'ook';
-   if(d.rf.deviationKhz)document.getElementById('modDev').value=d.rf.deviationKhz.toFixed(0);
-  }
+  syncApplianceControls();
   if(d.ota&&d.ota.slot){
-   document.getElementById('otaInfo').innerText='Running v'+(d.ota.version||'1.1')+' (slot '+d.ota.slot+') · built '+d.ota.built+' — upload firmware.bin to flash over Wi-Fi.';
+   if(d.ota.version)currentFwVer=d.ota.version;
+   document.getElementById('otaInfo').innerText='Running v'+(d.ota.version||'1.2')+' (slot '+d.ota.slot+') · built '+d.ota.built+' — upload firmware.bin to flash over Wi-Fi.';
+  }
+  if(d.ghOta&&d.ghOta.state){
+   updateGhOtaUi(d.ghOta);
   }
   if(d.mqtt){
    const ms=document.getElementById('mqState');
@@ -837,10 +1170,10 @@ function renderSignals(force){
    ah.className='app-hdr'+(isSel?' active':'');
    const rfTag=appObj?' <span class="badge" style="font-size:.76em;color:#93c5fd;border-color:#1e3a8a">'+esc(fmtAppRf(appObj))+'</span>':'';
    ah.innerHTML='<td colspan="4"><div class="row" style="justify-content:space-between">'
-    +'<div><button class="app-link" title="Click to select & tune CC1101 to this appliance for capturing" onclick="selectAppliance(\''+safeR+'\',\''+safeA+'\',true)">'+esc(an)+'</button>'+rfTag
+    +'<div><button class="app-link" title="Click to select & tune CC1101 to this appliance for capturing" onclick="selectAppliance(\''+safeR+'\',\''+safeA+'\',true)">'+esc(an)+'</button>'
+    +(appObj?' <button class="ico-btn" title="Edit appliance RF settings or name" onclick="openApplianceModal(true,\''+safeR+'\',\''+safeA+'\')">\u2699</button>':'')+rfTag
     +' <span style="color:#64748b;font-size:.82em">('+aSigs.length+' button'+(aSigs.length===1?'':'s')+')</span></div>'
     +'<div class="row" style="gap:4px"><button class="gray" style="padding:3px 9px;font-size:.8em" onclick="selectAppliance(\''+safeR+'\',\''+safeA+'\',true)">'+(isSel?'\u2713 Selected':'Capture here')+'</button>'
-    +(appObj?'<button class="ico-btn" style="color:#fca5a5" title="Delete appliance" onclick="deleteAppliance(\''+safeR+'\',\''+safeA+'\')">\u00d7</button>':'')
     +'</div></div></td>';
    tb.appendChild(ah);
    aSigs.forEach(s=>appendSigRow(s,true));
@@ -913,6 +1246,13 @@ async function refreshSignals(force){
 }
 function toggleCapture(){
  const st=document.getElementById('capState').innerText;
+ if(st!=='capturing'){
+  const cur=selectedApp?findApp(selectedRoom,selectedApp):null;
+  if(!selectedRoom||!cur||!isAppReady(cur)){
+   log('Select or add a configured appliance (frequency, baud rate, modulation) first.');
+   return;
+  }
+ }
  api(st==='capturing'?'/api/v1/capture/cancel':'/api/v1/capture/start',{method:'POST'});
  setTimeout(refresh,300);
 }
@@ -924,7 +1264,7 @@ function saveCapture(){
  if(!rm||!app){log('Select or add a Room and Appliance first before saving.');return;}
  if(!n){log('Enter a button name first.');return;}
  if(rm==='__add__'){promptAddRoom(document.getElementById('capRoom'));return;}
- if(app==='__add__'){promptAddAppliance(document.getElementById('capApp'));return;}
+ if(app==='__add__'){openApplianceModal(false);return;}
  if(lastCapQuality&&lastCapQuality.frames.length>0&&lastCapQuality.bestCount<3){
   if(!confirm('Warning: only '+lastCapQuality.bestCount+' identical frame(s) found (want 3\u00d7 for reliable replay). Save "'+rm+' / '+n+'" anyway?'))return;
  }
@@ -1018,7 +1358,7 @@ async function saveInspectRename(){
   refreshSignals();
  }
 }
-document.addEventListener('keydown',e=>{if(e.key==='Escape')closeInspect();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeInspect();closeApplianceModal();}});
 function sendSig(name,room){
  api('/api/v1/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:name,room:room||'Lab'})})
   .then(d=>log(d.ok?'Sending "'+(room||'Lab')+' / '+name+'"…':'Send failed: '+(d.error||'')));
@@ -1056,37 +1396,45 @@ function importSignal(){
  if(!rm){log('Add a room first before importing.');return;}
  if(!n||!h){log('Name and hex required.');return;}
  if(rm==='__add__'){promptAddRoom(document.getElementById('impRoom'));return;}
- if(app==='__add__'){promptAddAppliance(document.getElementById('impApp'));return;}
+ if(app==='__add__'){openApplianceModal(false);return;}
  api('/api/v1/signals',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:n,room:rm,appliance:app,data:h,repeats:r})})
   .then(d=>{log(d.ok?'Imported "'+rm+(app?' / '+app:'')+' / '+n+'"':'Import failed: '+(d.error||''));if(d.ok){document.getElementById('impHex').value='';refreshSignals();}});
 }
-function saveSettings(){
- const f=parseFloat(document.getElementById('freq').value),d=parseFloat(document.getElementById('drate').value);
- if(!(f>0)||!(d>0)){log('Bad settings values.');return;}
- api('/api/v1/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({freq:f,drate:d})})
-  .then(r=>{log(r.ok?'Settings saved and applied.':'Settings failed: '+(r.error||''));settingsTouched=false;});
-}
 function sweepCont(a,b,s){
- log('Continuous sweep '+a+'–'+b+' MHz — hold a remote button and watch the TFT peak update ~1×/s. Auto-stops after 2 min.');
+ amSweepStarted=true;
+ amSweepArmed=true;
+ amLastSweepPeak='';
+ const ms=document.getElementById('amSweepMsg');
+ if(ms){ms.style.color='#f59e0b';ms.textContent='Starting sweep '+a+'\u2013'+b+' MHz\u2026';}
+ log('Continuous sweep '+a+'\u2013'+b+' MHz — hold a remote button until the peak locks. Auto-stops after 2 min.');
  api('/api/v1/sweepcont/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({start:a,end:b,step:s})})
   .then(d=>{if(!d.ok)log('Continuous sweep failed: '+(d.error||''));});
 }
 function sweepContStop(){
+ amSweepStarted=false;
  api('/api/v1/sweepcont/stop',{method:'POST'})
-  .then(d=>{if(!d.ok)log('Stop failed: '+(d.error||''));else log('Continuous sweep stopping…');});
-}
-function setModulation(){
- const m=document.getElementById('modSel').value;
- const dev=parseFloat(document.getElementById('modDev').value)||25;
- log('Switching modulation to '+m.toUpperCase()+' (dev '+dev+' kHz)…');
- api('/api/v1/modulation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mod:m,dev:dev})})
-  .then(d=>{log(d.ok?'Modulation set to '+m.toUpperCase()+'. Re-run the rate scan or a capture now.':'Modulation failed: '+(d.error||''));});
+  .then(d=>{if(!d.ok)log('Stop failed: '+(d.error||''));else log('Continuous sweep stopped.');});
 }
 function sweep(a,b,s){
- log('Sweeping '+a+'–'+b+' MHz… press remote buttons now. Graph on TFT for 15 s.');
+ amSweepArmed=true;
+ amLastSweepPeak='';
+ const ms=document.getElementById('amSweepMsg');
+ if(ms){ms.style.color='#f59e0b';ms.textContent='Sweeping '+a+'\u2013'+b+' MHz\u2026 press remote now';}
+ log('Sweeping '+a+'\u2013'+b+' MHz (step '+s+' MHz + 0.01 MHz fine zoom)\u2026 press remote buttons now.');
  api('/api/v1/sweep',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({start:a,end:b,step:s})})
   .then(d=>{if(!d.ok)log('Sweep failed: '+(d.error||''));});
  setTimeout(refresh,2500);
+}
+function sweepFineZoom(){
+ const f=parseFloat(document.getElementById('amFreq').value)||304.25;
+ const bMin=(f>=387)?387.0:300.0;
+ const bMax=(f>=387)?464.0:348.5;
+ const a=Math.max(bMin,Math.round((f-1.0)*100)/100);
+ const b=Math.min(bMax,Math.round((f+1.0)*100)/100);
+ document.getElementById('swStart').value=a.toFixed(2);
+ document.getElementById('swEnd').value=b.toFixed(2);
+ document.getElementById('swStep').value='0.01';
+ sweep(a,b,0.01);
 }
 function testRadio(){
  log('Testing CC1101…');
@@ -1097,6 +1445,7 @@ function testRadio(){
 function modLabel(m){return m===1?'2-FSK':m===2?'GFSK':'OOK';}
 async function refreshScan(){
  try{
+  if(!isAppModalOpen()||!amScanArmed)return;
   const d=await api('/api/v1/ratescan/status');
   const ban=document.getElementById('scanBanner');
   const tbl=document.getElementById('scanTable');
@@ -1127,7 +1476,17 @@ async function refreshScan(){
    ban.innerHTML='<span class="badge" style="color:#22c55e;border-color:#15803d">\u2713 LOCKED: '
     +modLabel(bestR.mod)+' @ '+bestR.rate.toFixed(4)+' kBaud · score '+bestR.score
     +(bestR.periodBits?' · '+bestR.periodBits+'-bit repeating frame':'')
-    +(d.autoApplied?' — auto-applied & saved!':' — click Use to apply')+'</span>';
+    +(d.autoApplied?' — filled in below!':' — click Use to fill')+'</span>';
+   if(isAppModalOpen()&&d.autoApplied){
+    const lsig=bestR.mod+'|'+bestR.rate+'|'+bestR.score+'|'+d.done;
+    if(lsig!==amLastScanLockedSig){
+     amLastScanLockedSig=lsig;
+     document.getElementById('amMod').value=String(bestR.mod);
+     document.getElementById('amDrate').value=bestR.rate.toFixed(4).replace(/0+$/,'').replace(/\.$/,'');
+     document.getElementById('amDev').value=(bestR.dev||25).toFixed(0);
+     validateApplianceModal();
+    }
+   }
   }
   else{
    ban.innerHTML='<span class="badge" style="color:#f59e0b">Scan finished — no clear repeating signal locked'
@@ -1154,11 +1513,28 @@ async function refreshScan(){
   });
  }catch(e){}
 }
-function startScan(mode){
+async function startScan(mode){
+ const f=parseFloat(document.getElementById('amFreq').value);
+ if(!isValidRfFreq(f)){
+  alert('Enter or sweep a valid Frequency (300\u2013348.5 or 387\u2013464 MHz) in Step 2 before running Auto-detect.');
+  return;
+ }
+ if(amSweepStarted){
+  amSweepStarted=false;
+  await api('/api/v1/sweepcont/stop',{method:'POST'}).catch(()=>{});
+ }
+ const m=parseInt(document.getElementById('amMod').value,10)||0;
+ const dev=parseFloat(document.getElementById('amDev').value)||25;
+ const dr=parseFloat(document.getElementById('amDrate').value)||9.6;
+ const txp=parseInt(document.getElementById('amTxp').value,10);
+ await api('/api/v1/settings',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({freq:f,drate:dr,mod:m,dev:dev,txPower:isNaN(txp)?10:txp})}).catch(()=>{});
+ amLastScanLockedSig='';
+ amScanArmed=true;
  const autoApply=document.getElementById('scanAutoApply').checked;
  api('/api/v1/ratescan/start',{method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({mode:mode||'all',autoApply:autoApply})})
-  .then(d=>{log(d.ok?'Auto-detect scan running — hold or repeatedly press your remote button now!':'Scan failed: '+(d.error||''));});
+  body:JSON.stringify({mode:mode||'all',autoApply:autoApply,dev:dev})})
+  .then(d=>{log(d.ok?'Auto-detect scan running at '+f.toFixed(2)+' MHz — hold or press your remote button now!':'Scan failed: '+(d.error||''));});
  setTimeout(refreshScan,400);
 }
 function cancelScan(){
@@ -1167,19 +1543,173 @@ function cancelScan(){
  setTimeout(refreshScan,300);
 }
 function useCandidate(modIdx,devKhz,kb){
- const f=parseFloat(document.getElementById('freq').value)||304.25;
- document.getElementById('drate').value=kb.toFixed(4);
- document.getElementById('modSel').value=modIdx===1?'2fsk':modIdx===2?'gfsk':'ook';
- document.getElementById('modDev').value=(devKhz||25).toFixed(0);
- settingsTouched=false;
+ document.getElementById('amMod').value=String(modIdx);
+ document.getElementById('amDrate').value=kb.toFixed(4).replace(/0+$/,'').replace(/\.$/,'');
+ document.getElementById('amDev').value=(devKhz||25).toFixed(0);
+ validateApplianceModal();
+ const f=parseFloat(document.getElementById('amFreq').value)||304.25;
+ const txp=parseInt(document.getElementById('amTxp').value,10);
  api('/api/v1/settings',{method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({freq:f,drate:kb,mod:modIdx,dev:devKhz||25})})
-  .then(r=>{log(r.ok?'Applied & saved '+modLabel(modIdx)+' @ '+kb.toFixed(4)+' kBaud. Ready to Capture!':'Apply failed: '+(r.error||''));setTimeout(refresh,400);});
+  body:JSON.stringify({freq:f,drate:kb,mod:modIdx,dev:devKhz||25,txPower:isNaN(txp)?10:txp})})
+  .then(r=>{log(r.ok?'Selected '+modLabel(modIdx)+' @ '+kb.toFixed(4)+' kBaud — click Save Appliance when ready.':'Apply failed: '+(r.error||''));setTimeout(refresh,400);});
 }
 function sweepCustom(){
  sweep(parseFloat(document.getElementById('swStart').value),
        parseFloat(document.getElementById('swEnd').value),
        parseFloat(document.getElementById('swStep').value));
+}
+let currentFwVer='1.2';
+let updAutoChecked=false;
+let latestOtaUrl='';
+let latestOtaTag='';
+let latestOtaSize=0;
+let ghOtaFastPoll=null;
+let ghOtaLastState=0;
+function compareSemver(a,b){
+ const pa=String(a||'0').replace(/^[vV]/,'').split('.').map(x=>parseInt(x,10)||0);
+ const pb=String(b||'0').replace(/^[vV]/,'').split('.').map(x=>parseInt(x,10)||0);
+ const n=Math.max(pa.length,pb.length);
+ for(let i=0;i<n;i++){
+  const va=pa[i]||0,vb=pb[i]||0;
+  if(va!==vb)return va>vb?1:-1;
+ }
+ return 0;
+}
+function updateGhOtaUi(g){
+ const btn=document.getElementById('btnOta');
+ const btnGh=document.getElementById('btnGhOta');
+ const prog=document.getElementById('otaProg');
+ const wrap=document.getElementById('otaBarWrap');
+ const bar=document.getElementById('otaBar');
+ if(!prog||!wrap||!bar)return;
+ if(g.state===1){
+  wrap.style.display='';
+  bar.style.background='#22c55e';
+  bar.style.width=(g.pct||0)+'%';
+  prog.innerText=g.msg||('Downloading '+(g.pct||0)+'%');
+  if(btn)btn.disabled=true;
+  if(btnGh)btnGh.disabled=true;
+ }
+ else if(g.state===2){
+  wrap.style.display='';
+  bar.style.background='#22c55e';
+  bar.style.width='100%';
+  prog.innerText='Flashed! Rebooting\u2026';
+  if(btn)btn.disabled=true;
+  if(btnGh)btnGh.disabled=true;
+  if(ghOtaLastState!==2){
+   if(ghOtaFastPoll){clearInterval(ghOtaFastPoll);ghOtaFastPoll=null;}
+   log('GitHub OTA flashed ('+Math.round((g.written||0)/1024)+' KB)! Rebooting — reloading in 7 s\u2026');
+   setTimeout(()=>location.reload(),7000);
+  }
+ }
+ else if(g.state===3){
+  wrap.style.display='';
+  bar.style.background='#ef4444';
+  prog.innerText='Error: '+(g.msg||'OTA failed');
+  if(btn)btn.disabled=false;
+  if(btnGh)btnGh.disabled=false;
+  if(ghOtaLastState!==3){
+   if(ghOtaFastPoll){clearInterval(ghOtaFastPoll);ghOtaFastPoll=null;}
+   log('GitHub OTA failed: '+(g.msg||'unknown error'));
+  }
+ }
+ ghOtaLastState=g.state;
+}
+async function installGithubOta(){
+ if(!latestOtaUrl)return;
+ const kb=latestOtaSize?(' (~'+Math.round(latestOtaSize/1024)+' KB)'):'';
+ if(!confirm('Download and flash Fantxtic '+latestOtaTag+kb+' directly from GitHub over HTTPS and reboot?'))return;
+ const btnGh=document.getElementById('btnGhOta');
+ const btn=document.getElementById('btnOta');
+ const prog=document.getElementById('otaProg');
+ const wrap=document.getElementById('otaBarWrap');
+ const bar=document.getElementById('otaBar');
+ if(btnGh)btnGh.disabled=true;
+ if(btn)btn.disabled=true;
+ wrap.style.display='';
+ bar.style.background='#22c55e';
+ bar.style.width='0%';
+ prog.innerText='Starting GitHub download\u2026';
+ ghOtaLastState=0;
+ const res=await api('/api/v1/ota/github',{
+  method:'POST',
+  headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({url:latestOtaUrl})
+ });
+ if(res.ok){
+  log('Downloading Fantxtic '+latestOtaTag+' directly from GitHub\u2026');
+  if(ghOtaFastPoll)clearInterval(ghOtaFastPoll);
+  ghOtaFastPoll=setInterval(refresh,500);
+ }
+ else{
+  prog.innerText='Error: '+(res.error||'failed to start');
+  if(btnGh)btnGh.disabled=false;
+  if(btn)btn.disabled=false;
+  log('GitHub OTA failed: '+(res.error||''));
+ }
+}
+async function checkForUpdate(silent){
+ const btn=document.getElementById('btnChkUpd');
+ const st=document.getElementById('updStatus');
+ const box=document.getElementById('updBox');
+ if(!btn||!st||!box)return;
+ btn.disabled=true;
+ st.style.color='#8a93a0';
+ st.innerText='Checking GitHub releases\u2026';
+ try{
+  const r=await fetch('https://api.github.com/repos/jordancrubin/Fantxtic/releases/latest');
+  if(!r.ok)throw new Error('GitHub HTTP '+r.status);
+  const rel=await r.json();
+  const tag=rel.tag_name||rel.name||'';
+  if(!tag)throw new Error('No release tag found');
+  const cmp=compareSemver(tag,currentFwVer);
+  const assets=Array.isArray(rel.assets)?rel.assets:[];
+  const otaAsset=assets.find(a=>/ota\.bin$/i.test(a.name))
+   ||assets.find(a=>/^firmware\.bin$/i.test(a.name))
+   ||assets.find(a=>/\.bin$/i.test(a.name)&&!/merged/i.test(a.name));
+  const relUrl=rel.html_url||'https://github.com/jordancrubin/Fantxtic/releases';
+  const pubDate=rel.published_at?new Date(rel.published_at).toLocaleDateString():'';
+  latestOtaUrl=otaAsset?(otaAsset.browser_download_url||''):'';
+  latestOtaTag=tag;
+  latestOtaSize=otaAsset?(otaAsset.size||0):0;
+  if(cmp>0){
+   st.style.color='#22c55e';
+   st.innerText='\u2605 Update available: '+tag+' (installed: v'+currentFwVer+')';
+   box.style.display='';
+   box.style.borderColor='#15803d';
+   box.innerHTML='<div><b style="color:#86efac">'+esc(rel.name||tag)+'</b>'
+    +(pubDate?' <span style="color:#8a93a0">('+esc(pubDate)+')</span>':'')+'</div>'
+    +'<div class="row" style="margin-top:8px">'
+    +(otaAsset?'<button class="green" id="btnGhOta" onclick="installGithubOta()">Install '+esc(tag)+' from GitHub</button>':'')
+    +(otaAsset?'<a href="'+esc(otaAsset.browser_download_url)+'" style="color:#93c5fd;text-decoration:underline;font-size:.92em">Download '+esc(otaAsset.name)+'</a>':'')
+    +'<a href="'+esc(relUrl)+'" target="_blank" rel="noopener" style="color:#93c5fd;text-decoration:underline;font-size:.92em">Release notes</a>'
+    +'</div>'
+    +'<div style="margin-top:6px;color:#8a93a0;font-size:.9em">Click <b>Install from GitHub</b> to pull &amp; flash directly on the ESP32, or download the <code>.bin</code> and upload manually below.</div>';
+   if(!silent)log('Update available on GitHub: '+tag+' (running v'+currentFwVer+').');
+  }
+  else if(cmp===0){
+   st.style.color='#22c55e';
+   st.innerHTML='\u2713 Up to date (v'+esc(currentFwVer)+' matches GitHub '+esc(tag)+') · <a href="'+esc(relUrl)+'" target="_blank" rel="noopener" style="color:#93c5fd">Release notes</a>';
+   box.style.display='none';
+   if(!silent)log('Firmware is up to date (v'+currentFwVer+').');
+  }
+  else{
+   st.style.color='#93c5fd';
+   st.innerHTML='Running v'+esc(currentFwVer)+' (ahead of latest GitHub release '+esc(tag)+') · <a href="'+esc(relUrl)+'" target="_blank" rel="noopener" style="color:#93c5fd">Releases</a>';
+   box.style.display='none';
+   if(!silent)log('Running v'+currentFwVer+' (ahead of GitHub '+tag+').');
+  }
+ }
+ catch(e){
+  st.style.color='#f59e0b';
+  st.innerText='Could not check GitHub ('+(e.message||'offline')+')';
+  box.style.display='none';
+  if(!silent)log('Update check failed: '+(e.message||'offline'));
+ }
+ finally{
+  btn.disabled=false;
+ }
 }
 function uploadOta(){
  const fi=document.getElementById('otaFile');
@@ -1226,10 +1756,10 @@ async function loadAlexa(){
   const devs=a.devices||[];
   const el=document.getElementById('alxDevs');
   if(!devs.length){el.innerText='No rooms with fan/light signals yet.';return;}
-  el.innerHTML='<b>Voice devices ('+devs.length+'):</b> '+devs.map(d=>
-   '<span class="badge" style="margin:2px 4px 2px 0">'+esc(d.name)
-   +(d.type==='fan'?' (On/Off · Low/Med/High)':' (On/Off)')+'</span>'
-  ).join('');
+  el.innerHTML='<b>Voice devices ('+devs.length+'):</b> '+devs.map(d=>{
+   const tag=d.type==='fan'?(d.speeds===6?' (On/Off · 6-speed)':' (On/Off · 3-speed)'):d.type==='light'?' (On/Off · Dim)':' (Button)';
+   return '<span class="badge" style="margin:2px 4px 2px 0">'+esc(d.name)+tag+'</span>';
+  }).join('');
  }catch(e){}
 }
 function saveAlexa(){
@@ -1350,6 +1880,10 @@ function showTab(t){
  document.getElementById('navCap').className='nav-btn'+(isCfg?'':' active');
  document.getElementById('navCfg').className='nav-btn'+(isCfg?' active':'');
  if(location.hash!==(isCfg?'#config':'#capture'))history.replaceState(null,'',isCfg?'#config':'#capture');
+ if(isCfg&&!updAutoChecked){
+  updAutoChecked=true;
+  checkForUpdate(true);
+ }
 }
 showTab(location.hash==='#config'?'config':'capture');
 refresh();refreshSignals();loadMqtt();loadAlexa();loadAuth();loadPins();
@@ -1372,7 +1906,7 @@ void WebUi::handleStatus(AsyncWebServerRequest* req) {
   readStatus(st);
   bool conn = WiFi.status() == WL_CONNECTED;
 
-  DynamicJsonDocument doc(1536);
+  DynamicJsonDocument doc(2048);
   JsonObject w = doc.createNestedObject("wifi");
   w["connected"] = conn;
   w["ssid"] = conn ? WiFi.SSID() : "";
@@ -1385,6 +1919,7 @@ void WebUi::handleStatus(AsyncWebServerRequest* req) {
   rf["rssi"] = st.rssiDbm;
   rf["modulation"] = st.modulation;
   rf["deviationKhz"] = st.deviationKhz;
+  rf["txPower"] = st.txPower;
   rf["sweepCont"] = st.sweepCont;
   JsonObject cap = doc.createNestedObject("capture");
   cap["state"] = captureStateStr(st.captureState);
@@ -1410,12 +1945,27 @@ void WebUi::handleStatus(AsyncWebServerRequest* req) {
   ota["version"] = FW_VERSION;
   ota["slot"] = runPart ? runPart->label : "unknown";
   ota["built"] = __DATE__ " " __TIME__;
+  GithubOtaStatus gh;
+  readGithubOta(gh);
+  JsonObject gho = doc.createNestedObject("ghOta");
+  gho["state"] = gh.state;
+  gho["pct"] = gh.pct;
+  gho["written"] = gh.written;
+  gho["total"] = gh.total;
+  gho["msg"] = gh.msg;
   JsonObject mq = doc.createNestedObject("mqtt");
   mq["enabled"] = st.mqttEnabled;
   mq["connected"] = st.mqttConnected;
   mq["state"] = st.mqttState;
   doc["signals"] = st.signalCount;
   doc["loopMs"] = st.loopMs;
+  size_t nvsUsed = 0, nvsTotal = 0;
+  if (SignalStore::nvsStats(nvsUsed, nvsTotal)) {
+    JsonObject stor = doc.createNestedObject("storage");
+    stor["used"] = nvsUsed;
+    stor["total"] = nvsTotal;
+    stor["maxSignals"] = SIG_MAX_COUNT;
+  }
 
   String out;
   serializeJson(doc, out);
@@ -1480,6 +2030,40 @@ void WebUi::handleRoomDelete(AsyncWebServerRequest* req) {
     return;
   }
   String room = req->getParam("room")->value();
+  if (room.length() == 0) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"empty room\"}");
+    return;
+  }
+  bool confirmed = req->hasParam("confirm") &&
+                   req->getParam("confirm")->value() == "1";
+  if (!confirmed) {
+    // Refuse to cascade-delete a non-empty room without explicit confirm=1.
+    std::unique_ptr<ApplianceInfo[]> apps(new ApplianceInfo[SIG_MAX_APPLIANCES]);
+    int na = store_->listAppliances(apps.get(), SIG_MAX_APPLIANCES);
+    bool hasData = false;
+    for (int i = 0; i < na; i++) {
+      if (strcmp(apps[i].room, room.c_str()) == 0) {
+        hasData = true;
+        break;
+      }
+    }
+    if (!hasData) {
+      std::unique_ptr<SignalInfo[]> sigs(new SignalInfo[SIG_MAX_COUNT]);
+      int ns = store_->list(sigs.get(), SIG_MAX_COUNT);
+      for (int i = 0; i < ns; i++) {
+        if (strcmp(sigs[i].room, room.c_str()) == 0) {
+          hasData = true;
+          break;
+        }
+      }
+    }
+    if (hasData) {
+      req->send(409, "application/json",
+                "{\"ok\":false,\"error\":\"room has appliances or buttons — confirm delete\"}");
+      return;
+    }
+  }
   if (!store_->removeRoom(room.c_str())) {
     req->send(404, "application/json",
               "{\"ok\":false,\"error\":\"room not found\"}");
@@ -1504,16 +2088,22 @@ void WebUi::handleRoomDelete(AsyncWebServerRequest* req) {
   req->send(200, "application/json", j);
 }
 
+static bool validRfFreq(double f) {
+  return (f >= 300.0 && f <= 348.5) || (f >= 387.0 && f <= 464.0);
+}
+
 static void appendAppliancesJson(String& out, const ApplianceInfo* apps, int n) {
   out += '[';
   for (int i = 0; i < n; i++) {
     if (i > 0) out += ',';
+    int8_t txp = apps[i].txPowerSet ? apps[i].txPower : 10;
     out += "{\"name\":\"";  appendJsonEscaped(out, apps[i].name);
     out += "\",\"room\":\""; appendJsonEscaped(out, apps[i].room);
     out += "\",\"freq\":";   out += String(apps[i].freqMhz, 2);
     out += ",\"drate\":";    out += String(apps[i].drateKb, 4);
     out += ",\"mod\":";      out += String((unsigned)apps[i].mod);
     out += ",\"dev\":";      out += String(apps[i].devKhz, 1);
+    out += ",\"txPower\":";  out += String((int)txp);
     out += '}';
   }
   out += ']';
@@ -1535,11 +2125,16 @@ void WebUi::handleApplianceSave(AsyncWebServerRequest* req) {
               "{\"ok\":false,\"error\":\"need JSON {room, name, freq?, drate?, mod?, dev?}\"}");
     return;
   }
-  const char* room = doc["room"] | SIG_DEFAULT_ROOM;
+  const char* room = doc["room"] | "";
   const char* name = doc["name"] | "";
   if (!validName(room) || !validApplianceName(name)) {
     req->send(400, "application/json",
               "{\"ok\":false,\"error\":\"bad room or appliance name (A-Z a-z 0-9 _- / & space, max 24)\"}");
+    return;
+  }
+  if (store_->applianceExists(room, name)) {
+    req->send(409, "application/json",
+              "{\"ok\":false,\"error\":\"an appliance with that name already exists in this room\"}");
     return;
   }
 
@@ -1548,20 +2143,39 @@ void WebUi::handleApplianceSave(AsyncWebServerRequest* req) {
   ApplianceInfo app = {};
   strncpy(app.room, room, SIG_MAX_ROOM);
   strncpy(app.name, name, SIG_MAX_APPLIANCE);
-  app.freqMhz = doc.containsKey("freq")  ? doc["freq"].as<double>()  : st.freqMhz;
-  app.drateKb = doc.containsKey("drate") ? doc["drate"].as<double>() : st.drateKb;
-  app.mod     = doc.containsKey("mod")   ? (uint8_t)(doc["mod"].as<int>()) : st.modulation;
-  app.devKhz  = doc.containsKey("dev")   ? doc["dev"].as<double>()   : st.deviationKhz;
-  if (app.freqMhz < RF_MIN_FREQ_MHZ || app.freqMhz > RF_MAX_FREQ_MHZ) app.freqMhz = RF_DEFAULT_FREQ_MHZ;
-  if (app.drateKb < RF_MIN_DRATE_KB || app.drateKb > RF_MAX_DRATE_KB) app.drateKb = RF_DEFAULT_DRATE_KB;
-  if (app.mod > 2) app.mod = 0;
-  if (app.devKhz <= 0) app.devKhz = 25.0;
-
-  if (!store_->saveAppliance(app)) {
-    req->send(409, "application/json",
-              "{\"ok\":false,\"error\":\"appliance store full or write failed\"}");
+  app.freqMhz    = doc.containsKey("freq")    ? doc["freq"].as<double>() : st.freqMhz;
+  app.drateKb    = doc.containsKey("drate")   ? doc["drate"].as<double>() : st.drateKb;
+  app.mod        = doc.containsKey("mod")     ? (uint8_t)(doc["mod"].as<int>()) : st.modulation;
+  app.devKhz     = doc.containsKey("dev")     ? doc["dev"].as<double>() : st.deviationKhz;
+  app.txPower    = Cc1101Radio::snapTxPower(doc.containsKey("txPower") ? (int8_t)(doc["txPower"].as<int>()) : st.txPower);
+  app.txPowerSet = 1;
+  if (!validRfFreq(app.freqMhz) ||
+      app.drateKb < RF_MIN_DRATE_KB || app.drateKb > RF_MAX_DRATE_KB ||
+      app.mod > 2) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"valid frequency (300-348.5 or 387-464 MHz), baud rate (0.6-500 kB), and modulation required\"}");
     return;
   }
+  if (app.devKhz < 1.5 || app.devKhz > 380.0) app.devKhz = 25.0;
+
+  if (!store_->saveAppliance(app, false)) {
+    req->send(409, "application/json",
+              "{\"ok\":false,\"error\":\"appliance already exists or store full\"}");
+    return;
+  }
+
+  // Immediately tune CC1101 to the newly created appliance so it is capture-ready.
+  Preferences prefs;
+  if (prefs.begin("rf", false)) {
+    prefs.putDouble("freq", app.freqMhz);
+    prefs.putDouble("drate", app.drateKb);
+    prefs.putUChar("mod", app.mod);
+    prefs.putDouble("dev", app.devKhz);
+    prefs.putChar("txp", app.txPower);
+    prefs.end();
+  }
+  enqueueCommand(CMD_APPLY_SETTINGS);
+
   std::unique_ptr<ApplianceInfo[]> apps(new ApplianceInfo[SIG_MAX_APPLIANCES]);
   int na = store_->listAppliances(apps.get(), SIG_MAX_APPLIANCES);
   String j = "{\"ok\":true,\"appliances\":";
@@ -1585,12 +2199,14 @@ void WebUi::handleApplianceSelect(AsyncWebServerRequest* req) {
               "{\"ok\":false,\"error\":\"appliance not found\"}");
     return;
   }
+  int8_t txp = Cc1101Radio::snapTxPower(app.txPowerSet ? app.txPower : 10);
   Preferences prefs;
   if (prefs.begin("rf", false)) {
     prefs.putDouble("freq", app.freqMhz);
     prefs.putDouble("drate", app.drateKb);
     prefs.putUChar("mod", app.mod);
     prefs.putDouble("dev", app.devKhz);
+    prefs.putChar("txp", txp);
     prefs.end();
   }
   if (!enqueueCommand(CMD_APPLY_SETTINGS)) {
@@ -1605,19 +2221,118 @@ void WebUi::handleApplianceSelect(AsyncWebServerRequest* req) {
   j += ",\"drate\":";     j += String(app.drateKb, 4);
   j += ",\"mod\":";       j += String((unsigned)app.mod);
   j += ",\"dev\":";       j += String(app.devKhz, 1);
+  j += ",\"txPower\":";   j += String((int)txp);
   j += "}}";
   req->send(200, "application/json", j);
 }
 
-void WebUi::handleApplianceDelete(AsyncWebServerRequest* req) {
-  if (!req->hasParam("name")) {
+void WebUi::handleApplianceUpdate(AsyncWebServerRequest* req) {
+  DynamicJsonDocument doc(320);
+  if (bodyLen_ == 0 || deserializeJson(doc, bodyBuf_)) {
     req->send(400, "application/json",
-              "{\"ok\":false,\"error\":\"missing ?name=\"}");
+              "{\"ok\":false,\"error\":\"need JSON {room, name, newName, freq, drate, mod, dev, txPower}\"}");
+    return;
+  }
+  const char* room    = doc["room"] | "";
+  const char* oldName = doc["name"] | "";
+  const char* newName = doc["newName"] | oldName;
+  if (!validName(room) || !oldName[0] || !validApplianceName(newName)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"bad room or appliance name (A-Z a-z 0-9 _- / & space, max 24)\"}");
+    return;
+  }
+  ApplianceInfo cur;
+  if (!store_->getAppliance(room, oldName, cur)) {
+    req->send(404, "application/json",
+              "{\"ok\":false,\"error\":\"appliance not found\"}");
+    return;
+  }
+  ApplianceInfo upd = {};
+  strncpy(upd.room, room, SIG_MAX_ROOM);
+  strncpy(upd.name, newName, SIG_MAX_APPLIANCE);
+  upd.freqMhz    = doc.containsKey("freq")    ? doc["freq"].as<double>() : cur.freqMhz;
+  upd.drateKb    = doc.containsKey("drate")   ? doc["drate"].as<double>() : cur.drateKb;
+  upd.mod        = doc.containsKey("mod")     ? (uint8_t)(doc["mod"].as<int>()) : cur.mod;
+  upd.devKhz     = doc.containsKey("dev")     ? doc["dev"].as<double>() : cur.devKhz;
+  upd.txPower    = Cc1101Radio::snapTxPower(doc.containsKey("txPower") ? (int8_t)(doc["txPower"].as<int>()) : (cur.txPowerSet ? cur.txPower : 10));
+  upd.txPowerSet = 1;
+  if (!validRfFreq(upd.freqMhz) ||
+      upd.drateKb < RF_MIN_DRATE_KB || upd.drateKb > RF_MAX_DRATE_KB ||
+      upd.mod > 2) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"valid frequency (300-348.5 or 387-464 MHz), baud rate (0.6-500 kB), and modulation required\"}");
+    return;
+  }
+  if (upd.devKhz < 1.5 || upd.devKhz > 380.0) upd.devKhz = 25.0;
+
+  if (!store_->updateAppliance(room, oldName, upd)) {
+    req->send(409, "application/json",
+              "{\"ok\":false,\"error\":\"appliance not found or new name already exists in this room\"}");
+    return;
+  }
+
+  Preferences prefs;
+  if (prefs.begin("rf", false)) {
+    prefs.putDouble("freq", upd.freqMhz);
+    prefs.putDouble("drate", upd.drateKb);
+    prefs.putUChar("mod", upd.mod);
+    prefs.putDouble("dev", upd.devKhz);
+    prefs.putChar("txp", upd.txPower);
+    prefs.end();
+  }
+  enqueueCommand(CMD_APPLY_SETTINGS);
+
+  std::unique_ptr<ApplianceInfo[]> apps(new ApplianceInfo[SIG_MAX_APPLIANCES]);
+  int na = store_->listAppliances(apps.get(), SIG_MAX_APPLIANCES);
+  String j = "{\"ok\":true,\"appliances\":";
+  appendAppliancesJson(j, apps.get(), na);
+  j += '}';
+  req->send(200, "application/json", j);
+}
+
+void WebUi::handleApplianceRename(AsyncWebServerRequest* req) {
+  DynamicJsonDocument doc(256);
+  if (bodyLen_ == 0 || deserializeJson(doc, bodyBuf_)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"need JSON {room, name, newName}\"}");
+    return;
+  }
+  const char* room = doc["room"] | "";
+  const char* name = doc["name"] | "";
+  const char* newName = doc["newName"] | "";
+  if (!validName(room) || !name[0] || !validApplianceName(newName)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"bad room or appliance name (A-Z a-z 0-9 _- / & space, max 24)\"}");
+    return;
+  }
+  if (!store_->renameAppliance(room, name, newName)) {
+    req->send(409, "application/json",
+              "{\"ok\":false,\"error\":\"appliance not found or new name already exists in this room\"}");
+    return;
+  }
+  req->send(200, "application/json", "{\"ok\":true}");
+}
+
+void WebUi::handleApplianceDelete(AsyncWebServerRequest* req) {
+  if (!req->hasParam("name") || !req->hasParam("room")) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"missing ?room= or ?name=\"}");
     return;
   }
   String name = req->getParam("name")->value();
-  String room = req->hasParam("room") ? req->getParam("room")->value()
-                                      : String(SIG_DEFAULT_ROOM);
+  String room = req->getParam("room")->value();
+  if (name.length() == 0 || room.length() == 0) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"empty room or name\"}");
+    return;
+  }
+  bool confirmed = req->hasParam("confirm") &&
+                   req->getParam("confirm")->value() == "1";
+  if (!confirmed && store_->countApplianceSignals(room.c_str(), name.c_str()) > 0) {
+    req->send(409, "application/json",
+              "{\"ok\":false,\"error\":\"appliance has saved buttons — confirm delete\"}");
+    return;
+  }
   if (!store_->removeAppliance(room.c_str(), name.c_str(), true)) {
     req->send(404, "application/json",
               "{\"ok\":false,\"error\":\"appliance not found\"}");
@@ -1787,14 +2502,18 @@ void WebUi::handleSignalRename(AsyncWebServerRequest* req) {
 }
 
 void WebUi::handleSignalDelete(AsyncWebServerRequest* req) {
-  if (!req->hasParam("name")) {
+  if (!req->hasParam("name") || !req->hasParam("room")) {
     req->send(400, "application/json",
-              "{\"ok\":false,\"error\":\"missing ?name=\"}");
+              "{\"ok\":false,\"error\":\"missing ?room= or ?name=\"}");
     return;
   }
   String name = req->getParam("name")->value();
-  String room = req->hasParam("room") ? req->getParam("room")->value()
-                                      : String(SIG_DEFAULT_ROOM);
+  String room = req->getParam("room")->value();
+  if (name.length() == 0 || room.length() == 0) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"empty room or name\"}");
+    return;
+  }
   if (!store_->remove(name.c_str(), room.c_str())) {
     req->send(404, "application/json",
               "{\"ok\":false,\"error\":\"not found\"}");
@@ -1913,18 +2632,21 @@ void WebUi::handleSettingsGet(AsyncWebServerRequest* req) {
   Preferences prefs;
   double f = RF_DEFAULT_FREQ_MHZ, d = RF_DEFAULT_DRATE_KB, dev = 25.0;
   uint8_t mod = 0;
+  int8_t txp = 10;
   if (prefs.begin("rf", true)) {
     f = prefs.getDouble("freq", f);
     d = prefs.getDouble("drate", d);
     mod = prefs.getUChar("mod", mod);
     dev = prefs.getDouble("dev", dev);
+    txp = prefs.getChar("txp", txp);
     prefs.end();
   }
-  DynamicJsonDocument doc(160);
+  DynamicJsonDocument doc(192);
   doc["freq"] = f;
   doc["drate"] = d;
   doc["mod"] = mod;
   doc["dev"] = dev;
+  doc["txPower"] = Cc1101Radio::snapTxPower(txp);
   String out;
   serializeJson(doc, out);
   req->send(200, "application/json", out);
@@ -1969,6 +2691,10 @@ void WebUi::handleSettingsSet(AsyncWebServerRequest* req) {
   if (doc.containsKey("dev")) {
     double dev = doc["dev"] | 25.0;
     if (dev >= 1.5 && dev <= 380.0) prefs.putDouble("dev", dev);
+  }
+  if (doc.containsKey("txPower")) {
+    int8_t txp = Cc1101Radio::snapTxPower((int8_t)(doc["txPower"].as<int>()));
+    prefs.putChar("txp", txp);
   }
   prefs.end();
 
@@ -2408,6 +3134,24 @@ void WebUi::handleOtaDone(AsyncWebServerRequest* req) {
   }
 }
 
+void WebUi::handleOtaGithub(AsyncWebServerRequest* req) {
+  DynamicJsonDocument doc(384);
+  if (bodyLen_ == 0 || deserializeJson(doc, bodyBuf_)) {
+    req->send(400, "application/json",
+              "{\"ok\":false,\"error\":\"need JSON {url}\"}");
+    return;
+  }
+  const char* url = doc["url"] | "";
+  char err[80] = {0};
+  if (!startGithubOta(url, err, sizeof(err))) {
+    String s = err[0] ? String(err) : String("cannot start GitHub OTA");
+    s.replace("\"", "'");
+    req->send(400, "application/json", "{\"ok\":false,\"error\":\"" + s + "\"}");
+    return;
+  }
+  req->send(200, "application/json", "{\"ok\":true,\"started\":true}");
+}
+
 // ---------------------------------------------------------------------------
 // MQTT configuration & Home Assistant discovery (GET/POST /api/v1/mqtt)
 // ---------------------------------------------------------------------------
@@ -2506,21 +3250,26 @@ void WebUi::handleAlexaGet(AsyncWebServerRequest* req) {
     return;
   }
   alexa_->refreshDevices();
-  AlexaBridge::Device devs[AlexaBridge::MAX_DEVICES];
-  size_t n = alexa_->listDevices(devs, AlexaBridge::MAX_DEVICES);
+  std::unique_ptr<AlexaBridge::Device[]> devs(
+      new AlexaBridge::Device[AlexaBridge::MAX_DEVICES]);
+  size_t n = devs ? alexa_->listDevices(devs.get(), AlexaBridge::MAX_DEVICES) : 0;
 
   String j;
-  j.reserve(160 + n * 96);
+  j.reserve(160 + n * 112);
   j += "{\"enabled\":";  j += alexa_->enabled() ? "true" : "false";
   j += ",\"ssdp\":";     j += alexa_->ssdpRunning() ? "true" : "false";
   j += ",\"devices\":[";
   for (size_t i = 0; i < n; i++) {
     if (i > 0) j += ',';
+    const char* typeStr = devs[i].kind == AlexaBridge::DEV_FAN ? "fan"
+                        : devs[i].kind == AlexaBridge::DEV_LIGHT ? "light"
+                        : "button";
     j += "{\"id\":";       j += String((unsigned)devs[i].id);
     j += ",\"name\":\"";   appendJsonEscaped(j, devs[i].name);
     j += "\",\"room\":\""; appendJsonEscaped(j, devs[i].room);
-    j += "\",\"type\":\""; j += devs[i].isFan ? "fan" : "light";
-    j += "\",\"on\":";     j += devs[i].on ? "true" : "false";
+    j += "\",\"type\":\""; j += typeStr;
+    j += "\",\"speeds\":"; j += String((unsigned)devs[i].fanSpeeds);
+    j += ",\"on\":";       j += devs[i].on ? "true" : "false";
     j += ",\"bri\":";      j += String((unsigned)devs[i].bri);
     j += '}';
   }
@@ -2713,6 +3462,14 @@ void WebUi::attach(AsyncWebServer& server, SignalStore& store,
             nullptr,
             [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
                    size_t, size_t) { stageBody(data, len); });
+  server.on("/api/v1/appliances/update", HTTP_POST, guard(&WebUi::handleApplianceUpdate),
+            nullptr,
+            [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
+                   size_t, size_t) { stageBody(data, len); });
+  server.on("/api/v1/appliances/rename", HTTP_POST, guard(&WebUi::handleApplianceRename),
+            nullptr,
+            [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
+                   size_t, size_t) { stageBody(data, len); });
   server.on("/api/v1/appliances", HTTP_GET, guard(&WebUi::handleAppliancesGet));
   server.on("/api/v1/appliances", HTTP_DELETE, guard(&WebUi::handleApplianceDelete));
   server.on("/api/v1/appliances", HTTP_POST, guard(&WebUi::handleApplianceSave),
@@ -2773,6 +3530,10 @@ void WebUi::attach(AsyncWebServer& server, SignalStore& store,
   server.on("/api/v1/rfdebug", HTTP_GET, guard(&WebUi::handleRfDebugGet));
   server.on("/api/v1/rxraw", HTTP_POST, guard(&WebUi::handleRxRawPost));
   server.on("/api/v1/rxraw", HTTP_GET, guard(&WebUi::handleRxRawGet));
+  server.on("/api/v1/ota/github", HTTP_POST, guard(&WebUi::handleOtaGithub),
+            nullptr,
+            [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
+                   size_t, size_t) { stageBody(data, len); });
   server.on("/api/v1/ota", HTTP_POST, guard(&WebUi::handleOtaDone),
             [this](AsyncWebServerRequest* req, const String& filename,
                    size_t index, uint8_t* data, size_t len, bool final) {

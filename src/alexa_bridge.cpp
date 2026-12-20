@@ -13,6 +13,54 @@ https://www.youtube.com/@rubin-tech
 static const IPAddress SSDP_MCAST(239, 255, 255, 250);
 static const uint16_t SSDP_PORT = 1900;
 
+namespace {
+uint16_t hashDeviceUid(const char* room, uint8_t kind, const char* sig) {
+  uint32_t h = 2166136261u;
+  auto mix = [&](const char* s) {
+    for (; s && *s; s++) {
+      uint8_t c = (uint8_t)tolower((unsigned char)*s);
+      h ^= c;
+      h *= 16777619u;
+    }
+  };
+  mix(room);
+  h ^= kind;
+  h *= 16777619u;
+  mix(sig);
+  uint16_t r = (uint16_t)((h >> 16) ^ (h & 0xFFFF));
+  return r == 0 ? 1 : r;
+}
+
+bool isCoreFanSignal(const char* name) {
+  return strcasecmp(name, "fan power") == 0 ||
+         strcasecmp(name, "fan stop") == 0 ||
+         strcasecmp(name, "fan off") == 0 ||
+         strcasecmp(name, "fan low") == 0 ||
+         strcasecmp(name, "fan med") == 0 ||
+         strcasecmp(name, "fan medium") == 0 ||
+         strcasecmp(name, "fan high") == 0 ||
+         strcasecmp(name, "fan 1") == 0 ||
+         strcasecmp(name, "fan 2") == 0 ||
+         strcasecmp(name, "fan 3") == 0 ||
+         strcasecmp(name, "fan 4") == 0 ||
+         strcasecmp(name, "fan 5") == 0 ||
+         strcasecmp(name, "fan 6") == 0;
+}
+
+bool isCoreLightPowerSignal(const char* name) {
+  return strcasecmp(name, "light power") == 0 ||
+         strcasecmp(name, "light on") == 0 ||
+         strcasecmp(name, "light off") == 0;
+}
+
+void appendJsonEsc(String& out, const char* s) {
+  for (const char* p = s; p && *p; p++) {
+    if (*p == '"' || *p == '\\') out += '\\';
+    out += *p;
+  }
+}
+}  // namespace
+
 bool AlexaBridge::loadEnabled() {
   bool en = true;  // enabled by default for instant "Alexa, discover devices"
   Preferences prefs;
@@ -108,54 +156,114 @@ bool AlexaBridge::findSignalCI(const char* room, const char* targetName,
   return false;
 }
 
+bool AlexaBridge::findAnySignalCI(const char* room, const char* const* names,
+                                  size_t count, char* outExact,
+                                  size_t outSize) const {
+  for (size_t i = 0; i < count; i++) {
+    if (findSignalCI(room, names[i], outExact, outSize)) return true;
+  }
+  return false;
+}
+
 void AlexaBridge::refreshDevices() {
   if (!store_ || !mutex_) return;
+
+  // Read rooms and signals BEFORE taking mutex_ (keeps lock hold tiny and avoids
+  // heap allocations while holding mutex_).
+  char rooms[SIG_MAX_ROOMS][SIG_MAX_ROOM + 1];
+  int nr = store_->listRooms(rooms, SIG_MAX_ROOMS);
+  std::unique_ptr<SignalInfo[]> sigs(new SignalInfo[SIG_MAX_COUNT]);
+  int ns = sigs ? store_->list(sigs.get(), SIG_MAX_COUNT) : 0;
+
+  auto roomHas = [&](const char* room, const char* target) -> bool {
+    for (int i = 0; i < ns; i++) {
+      if (strcasecmp(sigs[i].room, room) == 0 &&
+          strcasecmp(sigs[i].name, target) == 0) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   xSemaphoreTake(mutex_, portMAX_DELAY);
 
-  Device oldDevs[MAX_DEVICES];
+  std::unique_ptr<Device[]> oldDevs(new Device[MAX_DEVICES]);
   size_t oldCount = deviceCount_;
-  memcpy(oldDevs, devices_, sizeof(oldDevs));
+  if (oldDevs && oldCount > 0) {
+    memcpy(oldDevs.get(), devices_, oldCount * sizeof(Device));
+  }
 
   auto restoreState = [&](Device& d) {
+    if (!oldDevs) return;
     for (size_t i = 0; i < oldCount; i++) {
-      if (strcasecmp(oldDevs[i].room, d.room) == 0 && oldDevs[i].isFan == d.isFan) {
+      if (strcasecmp(oldDevs[i].room, d.room) == 0 &&
+          oldDevs[i].kind == d.kind &&
+          strcasecmp(oldDevs[i].signal, d.signal) == 0) {
         d.on = oldDevs[i].on;
         d.bri = oldDevs[i].bri;
+        d.lastAlexaMs = oldDevs[i].lastAlexaMs;
         return;
       }
     }
   };
 
   deviceCount_ = 0;
-  char rooms[SIG_MAX_ROOMS][SIG_MAX_ROOM + 1];
-  int nr = store_->listRooms(rooms, SIG_MAX_ROOMS);
-  char tmp[SIG_MAX_NAME + 1];
 
   for (int r = 0; r < nr; r++) {
-    bool hasFan = findSignalCI(rooms[r], "fan power", tmp, sizeof(tmp)) ||
-                  findSignalCI(rooms[r], "fan low", tmp, sizeof(tmp)) ||
-                  findSignalCI(rooms[r], "fan med", tmp, sizeof(tmp)) ||
-                  findSignalCI(rooms[r], "fan high", tmp, sizeof(tmp));
-    bool hasLight = findSignalCI(rooms[r], "light power", tmp, sizeof(tmp));
+    const char* rm = rooms[r];
+    bool has6Spd = roomHas(rm, "fan 1") || roomHas(rm, "fan 2") ||
+                   roomHas(rm, "fan 3") || roomHas(rm, "fan 4") ||
+                   roomHas(rm, "fan 5") || roomHas(rm, "fan 6");
+    bool has3Spd = roomHas(rm, "fan low") || roomHas(rm, "fan med") ||
+                   roomHas(rm, "fan medium") || roomHas(rm, "fan high");
+    bool hasFanPwr = roomHas(rm, "fan power") || roomHas(rm, "fan stop") ||
+                     roomHas(rm, "fan off");
+    bool hasLight = roomHas(rm, "light power") || roomHas(rm, "light on") ||
+                    roomHas(rm, "light off");
 
-    if (hasFan && deviceCount_ < MAX_DEVICES) {
+    if ((hasFanPwr || has3Spd || has6Spd) && deviceCount_ < MAX_DEVICES) {
       Device& d = devices_[deviceCount_++];
       memset(&d, 0, sizeof(d));
       d.id = (uint8_t)deviceCount_;
-      snprintf(d.name, sizeof(d.name), "%s Fan", rooms[r]);
-      strncpy(d.room, rooms[r], SIG_MAX_ROOM);
-      d.isFan = true;
+      snprintf(d.name, sizeof(d.name), "%s Fan", rm);
+      strncpy(d.room, rm, SIG_MAX_ROOM);
+      d.kind = DEV_FAN;
+      d.fanSpeeds = has6Spd ? 6 : (has3Spd ? 3 : 0);
+      d.uidHash = hashDeviceUid(rm, DEV_FAN, "");
       d.on = false;
-      d.bri = 85;  // Low default (~33%)
+      d.bri = 85;
       restoreState(d);
     }
+
     if (hasLight && deviceCount_ < MAX_DEVICES) {
       Device& d = devices_[deviceCount_++];
       memset(&d, 0, sizeof(d));
       d.id = (uint8_t)deviceCount_;
-      snprintf(d.name, sizeof(d.name), "%s Light", rooms[r]);
-      strncpy(d.room, rooms[r], SIG_MAX_ROOM);
-      d.isFan = false;
+      snprintf(d.name, sizeof(d.name), "%s Light", rm);
+      strncpy(d.room, rm, SIG_MAX_ROOM);
+      d.kind = DEV_LIGHT;
+      d.uidHash = hashDeviceUid(rm, DEV_LIGHT, "");
+      d.on = false;
+      d.bri = 254;
+      restoreState(d);
+    }
+
+    // Expose every additional button (Fan Reverse, Light Higher/Lower, custom
+    // outlets/blinds/fireplaces, etc.) as its own directly addressable Alexa
+    // device "<Room> <Button>".
+    for (int i = 0; i < ns && deviceCount_ < MAX_DEVICES; i++) {
+      if (strcasecmp(sigs[i].room, rm) != 0) continue;
+      if (isCoreFanSignal(sigs[i].name) || isCoreLightPowerSignal(sigs[i].name)) {
+        continue;
+      }
+      Device& d = devices_[deviceCount_++];
+      memset(&d, 0, sizeof(d));
+      d.id = (uint8_t)deviceCount_;
+      snprintf(d.name, sizeof(d.name), "%s %s", rm, sigs[i].name);
+      strncpy(d.room, rm, SIG_MAX_ROOM);
+      strncpy(d.signal, sigs[i].name, SIG_MAX_NAME);
+      d.kind = DEV_BUTTON;
+      d.uidHash = hashDeviceUid(rm, DEV_BUTTON, sigs[i].name);
       d.on = false;
       d.bri = 254;
       restoreState(d);
@@ -176,23 +284,32 @@ size_t AlexaBridge::listDevices(Device* out, size_t max) const {
 void AlexaBridge::notifySignalSent(const char* room, const char* name) {
   if (!mutex_ || !room || !name) return;
   xSemaphoreTake(mutex_, portMAX_DELAY);
+  uint32_t now = millis();
   for (size_t i = 0; i < deviceCount_; i++) {
     Device& d = devices_[i];
     if (strcasecmp(d.room, room) != 0) continue;
-    if (d.isFan) {
-      if (strcasecmp(name, "fan low") == 0)       { d.on = true; d.bri = 85; }
-      else if (strcasecmp(name, "fan med") == 0)  { d.on = true; d.bri = 170; }
-      else if (strcasecmp(name, "fan high") == 0) { d.on = true; d.bri = 254; }
-      else if (strcasecmp(name, "fan power") == 0 &&
-               (uint32_t)(millis() - d.lastAlexaMs) > 1500) {
-        d.on = !d.on;
-      }
+    // Never clobber state set by an Alexa PUT within the last 3 seconds.
+    if ((uint32_t)(now - d.lastAlexaMs) < 3000) continue;
+
+    if (d.kind == DEV_FAN) {
+      if (strcasecmp(name, "fan low") == 0)         { d.on = true; d.bri = 85; }
+      else if (strcasecmp(name, "fan med") == 0 ||
+               strcasecmp(name, "fan medium") == 0) { d.on = true; d.bri = 170; }
+      else if (strcasecmp(name, "fan high") == 0)   { d.on = true; d.bri = 254; }
+      else if (strcasecmp(name, "fan 1") == 0)      { d.on = true; d.bri = 42; }
+      else if (strcasecmp(name, "fan 2") == 0)      { d.on = true; d.bri = 85; }
+      else if (strcasecmp(name, "fan 3") == 0)      { d.on = true; d.bri = 127; }
+      else if (strcasecmp(name, "fan 4") == 0)      { d.on = true; d.bri = 170; }
+      else if (strcasecmp(name, "fan 5") == 0)      { d.on = true; d.bri = 212; }
+      else if (strcasecmp(name, "fan 6") == 0)      { d.on = true; d.bri = 254; }
+      else if (strcasecmp(name, "fan stop") == 0 ||
+               strcasecmp(name, "fan off") == 0)    { d.on = false; }
+      else if (strcasecmp(name, "fan power") == 0)  { d.on = !d.on; }
     }
-    else {
-      if (strcasecmp(name, "light power") == 0 &&
-          (uint32_t)(millis() - d.lastAlexaMs) > 1500) {
-        d.on = !d.on;
-      }
+    else if (d.kind == DEV_LIGHT) {
+      if (strcasecmp(name, "light on") == 0)        { d.on = true; }
+      else if (strcasecmp(name, "light off") == 0)  { d.on = false; }
+      else if (strcasecmp(name, "light power") == 0){ d.on = !d.on; }
     }
   }
   xSemaphoreGive(mutex_);
@@ -200,7 +317,6 @@ void AlexaBridge::notifySignalSent(const char* room, const char* name) {
 
 void AlexaBridge::handleSsdpPacket(AsyncUDPPacket& pkt) {
   if (!enabled_ || WiFi.status() != WL_CONNECTED) return;
-  // Copy into null-terminated buffer to check M-SEARCH cleanly.
   size_t len = pkt.length();
   if (len == 0 || len > 512) return;
   char buf[513];
@@ -208,9 +324,17 @@ void AlexaBridge::handleSsdpPacket(AsyncUDPPacket& pkt) {
   buf[len] = 0;
 
   if (strstr(buf, "M-SEARCH") == nullptr) return;
-  if (strstr(buf, "upnp:rootdevice") == nullptr &&
-      strstr(buf, "ssdp:all") == nullptr &&
-      strstr(buf, "device:basic:1") == nullptr) {
+  const char* st = nullptr;
+  if (strstr(buf, "device:basic:1") != nullptr) {
+    st = "urn:schemas-upnp-org:device:basic:1";
+  }
+  else if (strstr(buf, "upnp:rootdevice") != nullptr) {
+    st = "upnp:rootdevice";
+  }
+  else if (strstr(buf, "ssdp:all") != nullptr) {
+    st = "urn:schemas-upnp-org:device:basic:1";
+  }
+  else {
     return;
   }
 
@@ -219,14 +343,14 @@ void AlexaBridge::handleSsdpPacket(AsyncUDPPacket& pkt) {
   String bid = bridgeId();
 
   String resp;
-  resp.reserve(320);
+  resp.reserve(340);
   resp += "HTTP/1.1 200 OK\r\n";
   resp += "EXT:\r\n";
   resp += "CACHE-CONTROL: max-age=100\r\n";
   resp += "LOCATION: http://" + ip + ":80/description.xml\r\n";
   resp += "SERVER: FreeRTOS/6.0.5, UPnP/1.0, IpBridge/1.17.0\r\n";
   resp += "hue-bridgeid: " + bid + "\r\n";
-  resp += "ST: urn:schemas-upnp-org:device:basic:1\r\n";
+  resp += "ST: "; resp += st; resp += "\r\n";
   resp += "USN: uuid:2f402f80-da50-11e1-9b23-" + mac + "::upnp:rootdevice\r\n\r\n";
 
   udp_.writeTo((const uint8_t*)resp.c_str(), resp.length(),
@@ -261,26 +385,65 @@ void AlexaBridge::handleDescriptionXml(AsyncWebServerRequest* req) {
   req->send(200, "text/xml", xml);
 }
 
+String AlexaBridge::buildConfigJson() const {
+  String mac = WiFi.macAddress();
+  mac.toLowerCase();
+  String ip = WiFi.localIP().toString();
+  String j;
+  j.reserve(280);
+  j += "{\"name\":\"Fantxtic\",\"datastoreversion\":\"98\",";
+  j += "\"swversion\":\"1941132070\",\"apiversion\":\"1.40.0\",";
+  j += "\"mac\":\"" + mac + "\",\"bridgeid\":\"" + bridgeId() + "\",";
+  j += "\"ipaddress\":\"" + ip + "\",\"factorynew\":false,";
+  j += "\"replacesbridgeid\":null,\"modelid\":\"BSB002\"}";
+  return j;
+}
+
 String AlexaBridge::buildLightJson(const Device& d) const {
   String mac = WiFi.macAddress();
   mac.toLowerCase();
   char uid[32];
-  snprintf(uid, sizeof(uid), "%s:00:%02x-0b", mac.c_str(), (unsigned)d.id);
+  snprintf(uid, sizeof(uid), "%s:%02x:%02x-0b", mac.c_str(),
+           (unsigned)((d.uidHash >> 8) & 0xFF),
+           (unsigned)(d.uidHash & 0xFF));
+
+  // Momentary stateless buttons (simplex RF): hold the requested state for
+  // 2.5 s so Echo's immediate verification GET succeeds with zero error, then
+  // auto-reset back to OFF so every subsequent press/voice trigger is clean.
+  bool effOn = d.on;
+  if (d.kind == DEV_BUTTON && effOn &&
+      (uint32_t)(millis() - d.lastAlexaMs) > 2500) {
+    effOn = false;
+  }
 
   String j;
-  j.reserve(260);
-  j += "{\"state\":{\"on\":";
-  j += d.on ? "true" : "false";
-  j += ",\"bri\":";
-  j += String((unsigned)d.bri);
-  j += ",\"alert\":\"none\",\"mode\":\"homeautomation\",\"reachable\":true},";
-  j += "\"type\":\"Dimmable light\",";
-  j += "\"name\":\""; j += d.name; j += "\",";
-  j += "\"modelid\":\"LWB010\",";
-  j += "\"manufacturername\":\"Signify Netherlands B.V.\",";
-  j += "\"productname\":\"Fantxtic RF\",";
-  j += "\"uniqueid\":\""; j += uid; j += "\",";
-  j += "\"swversion\":\"1.50.2\"}";
+  j.reserve(280);
+  if (d.kind == DEV_BUTTON) {
+    j += "{\"state\":{\"on\":";
+    j += effOn ? "true" : "false";
+    j += ",\"alert\":\"none\",\"mode\":\"homeautomation\",\"reachable\":true},";
+    j += "\"type\":\"On/Off plug-in unit\",";
+    j += "\"name\":\""; appendJsonEsc(j, d.name); j += "\",";
+    j += "\"modelid\":\"LOM001\",";
+    j += "\"manufacturername\":\"Philips\",";
+    j += "\"productname\":\"Fantxtic RF Button\",";
+    j += "\"uniqueid\":\""; j += uid; j += "\",";
+    j += "\"swversion\":\"1.50.2\"}";
+  }
+  else {
+    j += "{\"state\":{\"on\":";
+    j += effOn ? "true" : "false";
+    j += ",\"bri\":";
+    j += String((unsigned)(d.bri == 0 ? 1 : d.bri));
+    j += ",\"alert\":\"none\",\"mode\":\"homeautomation\",\"reachable\":true},";
+    j += "\"type\":\"Dimmable light\",";
+    j += "\"name\":\""; appendJsonEsc(j, d.name); j += "\",";
+    j += "\"modelid\":\"LWB010\",";
+    j += "\"manufacturername\":\"Philips\",";
+    j += "\"productname\":\"Fantxtic RF\",";
+    j += "\"uniqueid\":\""; j += uid; j += "\",";
+    j += "\"swversion\":\"5.105.0.21169\"}";
+  }
   return j;
 }
 
@@ -297,25 +460,37 @@ void AlexaBridge::handleHueApi(AsyncWebServerRequest* req) {
     return;
   }
 
+  auto sendJson = [&](int code, const String& body) {
+    AsyncWebServerResponse* r =
+        req->beginResponse(code, "application/json", body);
+    r->addHeader("Connection", "close");
+    req->send(r);
+  };
+
   // 1) POST /api -> Hue bridge pairing (always grants local username).
   if (req->method() == HTTP_POST && (url == "/api" || url == "/api/")) {
-    req->send(200, "application/json",
-              "[{\"success\":{\"username\":\"fantxtic-alexa\"}}]");
+    sendJson(200, "[{\"success\":{\"username\":\"fantxtic-alexa\"}}]");
     return;
   }
 
-  // Refresh device list so newly saved rooms/signals appear on discovery.
-  refreshDevices();
+  // 2) Bridge config health-check: GET /api/config or GET /api/<user>/config
+  if (url.endsWith("/config") || url.endsWith("/config/")) {
+    sendJson(200, buildConfigJson());
+    return;
+  }
 
-  // Parse path after /api/<username>/...
-  // Expected forms:
-  //   GET /api/<user>/lights
-  //   GET /api/<user>/lights/<id>
-  //   PUT /api/<user>/lights/<id>/state
-  //   GET /api/<user>  (full bridge dump)
+  // 3) Groups/schedules/scenes stubs (Echo sometimes polls these on discovery)
+  if (url.endsWith("/groups") || url.endsWith("/schedules") ||
+      url.endsWith("/scenes") || url.endsWith("/sensors") ||
+      url.endsWith("/rules")) {
+    sendJson(200, "{}");
+    return;
+  }
+
   int lightsPos = url.indexOf("/lights");
   if (lightsPos < 0) {
-    // Full bridge state dump: {"lights":{...}}
+    // Full bridge dump: refresh device list for discovery.
+    refreshDevices();
     xSemaphoreTake(mutex_, portMAX_DELAY);
     String j = "{\"lights\":{";
     for (size_t i = 0; i < deviceCount_; i++) {
@@ -323,15 +498,18 @@ void AlexaBridge::handleHueApi(AsyncWebServerRequest* req) {
       j += '"' + String((unsigned)devices_[i].id) + "\":";
       j += buildLightJson(devices_[i]);
     }
-    j += "}}";
+    j += "},\"config\":";
+    j += buildConfigJson();
+    j += "}";
     xSemaphoreGive(mutex_);
-    req->send(200, "application/json", j);
+    sendJson(200, j);
     return;
   }
 
   String after = url.substring(lightsPos + 7);  // after "/lights"
   if (after.length() == 0 || after == "/") {
-    // GET /api/<user>/lights -> list all devices
+    // GET /api/<user>/lights -> discovery list
+    refreshDevices();
     xSemaphoreTake(mutex_, portMAX_DELAY);
     String j = "{";
     for (size_t i = 0; i < deviceCount_; i++) {
@@ -341,7 +519,7 @@ void AlexaBridge::handleHueApi(AsyncWebServerRequest* req) {
     }
     j += "}";
     xSemaphoreGive(mutex_);
-    req->send(200, "application/json", j);
+    sendJson(200, j);
     return;
   }
 
@@ -353,40 +531,58 @@ void AlexaBridge::handleHueApi(AsyncWebServerRequest* req) {
   int id = idStr.toInt();
 
   if (id < 1 || (size_t)id > deviceCount_) {
-    req->send(404, "application/json",
-              "[{\"error\":{\"type\":3,\"address\":\"" + url +
-              "\",\"description\":\"resource not available\"}}]");
+    sendJson(404, "[{\"error\":{\"type\":3,\"address\":\"" + url +
+                  "\",\"description\":\"resource not available\"}}]");
     return;
   }
 
-  // 2) GET /api/<user>/lights/<id>
+  // 4) GET /api/<user>/lights/<id> -> Echo state verification (NO refreshDevices!)
   if (sub.length() == 0 && req->method() == HTTP_GET) {
     xSemaphoreTake(mutex_, portMAX_DELAY);
     String j = buildLightJson(devices_[id - 1]);
     xSemaphoreGive(mutex_);
-    req->send(200, "application/json", j);
+    sendJson(200, j);
     return;
   }
 
-  // 3) PUT /api/<user>/lights/<id>/state -> control Fan or Light!
+  // 5) PUT /api/<user>/lights/<id>/state -> control Fan, Light, or Button!
   if (sub == "state" && (req->method() == HTTP_PUT || req->method() == HTTP_POST)) {
-    DynamicJsonDocument doc(256);
+    // Handle BOTH standard JSON body (onBody) AND form-urlencoded body params
+    // (Echo Gen 3/4/5 sometimes sends JSON with form-urlencoded Content-Type!).
+    String rawBody;
     if (bodyLen_ > 0) {
-      deserializeJson(doc, bodyBuf_);
+      rawBody = String(bodyBuf_);
       bodyLen_ = 0;
+    }
+    else if (req->params() > 0) {
+      const AsyncWebParameter* p = req->getParam(0);
+      if (p) {
+        rawBody = p->name();
+        if (p->value().length() > 0) {
+          rawBody += "=";
+          rawBody += p->value();
+        }
+      }
+    }
+
+    DynamicJsonDocument doc(256);
+    if (rawBody.length() > 0) {
+      deserializeJson(doc, rawBody);
     }
 
     bool hasOn = doc.containsKey("on");
     bool hasBri = doc.containsKey("bri");
+    bool hasTrans = doc.containsKey("transitiontime");
     bool wantOn = hasOn ? doc["on"].as<bool>() : true;
     int wantBri = hasBri ? doc["bri"].as<int>() : -1;
+    int wantTrans = hasTrans ? doc["transitiontime"].as<int>() : 4;
 
     xSemaphoreTake(mutex_, portMAX_DELAY);
     Device dev = devices_[id - 1];
+    uint8_t prevBri = dev.bri;
     if (hasBri) {
-      if (wantBri < 0) wantBri = 0;
-      if (wantBri > 254) wantBri = 254;
-      dev.bri = (uint8_t)(wantBri == 0 ? 1 : wantBri);
+      int clamped = wantBri < 1 ? 1 : (wantBri > 254 ? 254 : wantBri);
+      dev.bri = (uint8_t)clamped;
     }
     if (hasOn) dev.on = wantOn;
     else if (hasBri) dev.on = (wantBri > 0);
@@ -395,61 +591,108 @@ void AlexaBridge::handleHueApi(AsyncWebServerRequest* req) {
     xSemaphoreGive(mutex_);
 
     char exact[SIG_MAX_NAME + 1] = {0};
-    if (dev.isFan) {
+    if (dev.kind == DEV_FAN) {
       if (!dev.on || wantBri == 0) {
-        if (findSignalCI(dev.room, "fan power", exact, sizeof(exact))) {
-          enqueueCommand(CMD_SEND, exact, 0, 0, 0, 0, 0, 0, dev.room);
-        }
+        static const char* const kOff[] = {"fan stop", "fan off", "fan power"};
+        findAnySignalCI(dev.room, kOff, 3, exact, sizeof(exact));
       }
       else {
-        // Map Hue brightness 1..254 to discrete Low / Med / High:
-        //   1..85 (1-33%)  => fan low
-        //   86..170 (34-66%) => fan med
-        //   171..254 (67-100%) => fan high
-        uint8_t b = hasBri ? (uint8_t)wantBri : dev.bri;
-        const char* spd = b <= 85 ? "fan low" : b <= 170 ? "fan med" : "fan high";
-        if (!findSignalCI(dev.room, spd, exact, sizeof(exact))) {
-          if (!findSignalCI(dev.room, "fan low", exact, sizeof(exact))) {
-            findSignalCI(dev.room, "fan power", exact, sizeof(exact));
+        uint8_t b = hasBri ? (uint8_t)(wantBri < 1 ? 1 : (wantBri > 254 ? 254 : wantBri))
+                           : dev.bri;
+        if (dev.fanSpeeds == 6) {
+          // 6-speed mapping across 1..254
+          int spd = ((int)(b - 1) * 6) / 254 + 1;
+          if (spd < 1) spd = 1;
+          if (spd > 6) spd = 6;
+          char target[12];
+          snprintf(target, sizeof(target), "fan %d", spd);
+          if (!findSignalCI(dev.room, target, exact, sizeof(exact))) {
+            static const char* const kFb[] = {"fan 1", "fan power"};
+            findAnySignalCI(dev.room, kFb, 2, exact, sizeof(exact));
           }
         }
-        if (exact[0]) {
-          enqueueCommand(CMD_SEND, exact, 0, 0, 0, 0, 0, 0, dev.room);
+        else {
+          // 3-speed mapping across 1..254: Low (1-85), Med/Medium (86-170), High (171-254)
+          if (b <= 85) {
+            static const char* const kLow[] = {"fan low", "fan power"};
+            findAnySignalCI(dev.room, kLow, 2, exact, sizeof(exact));
+          }
+          else if (b <= 170) {
+            static const char* const kMed[] = {"fan medium", "fan med", "fan low", "fan power"};
+            findAnySignalCI(dev.room, kMed, 4, exact, sizeof(exact));
+          }
+          else {
+            static const char* const kHigh[] = {"fan high", "fan power"};
+            findAnySignalCI(dev.room, kHigh, 2, exact, sizeof(exact));
+          }
         }
       }
     }
-    else {
-      if (findSignalCI(dev.room, "light power", exact, sizeof(exact))) {
-        enqueueCommand(CMD_SEND, exact, 0, 0, 0, 0, 0, 0, dev.room);
+    else if (dev.kind == DEV_LIGHT) {
+      if (hasBri && dev.on && !hasOn) {
+        if (wantBri >= (int)prevBri) {
+          static const char* const kUp[] = {"light higher", "light high", "light up", "light power"};
+          findAnySignalCI(dev.room, kUp, 4, exact, sizeof(exact));
+        }
+        else {
+          static const char* const kDn[] = {"light lower", "light low", "light down", "light power"};
+          findAnySignalCI(dev.room, kDn, 4, exact, sizeof(exact));
+        }
       }
+      else if (dev.on) {
+        static const char* const kOn[] = {"light on", "light power"};
+        findAnySignalCI(dev.room, kOn, 2, exact, sizeof(exact));
+      }
+      else {
+        static const char* const kOff[] = {"light off", "light power"};
+        findAnySignalCI(dev.room, kOff, 2, exact, sizeof(exact));
+      }
+    }
+    else {
+      // DEV_BUTTON: trigger the exact saved button signal on either On or Off.
+      if (dev.signal[0] && findSignalCI(dev.room, dev.signal, exact, sizeof(exact))) {
+        // matched exact signal
+      }
+    }
+
+    if (exact[0]) {
+      enqueueCommand(CMD_SEND, exact, 0, 0, 0, 0, 0, 0, dev.room);
     }
 
     Serial.printf("[alexa] %s -> on=%d bri=%d (sent %s/%s)\n",
                   dev.name, dev.on ? 1 : 0, (int)dev.bri, dev.room,
                   exact[0] ? exact : "none");
 
+    // Hue v1 spec: return a success entry for every state field sent by Echo.
     String resp = "[";
     bool first = true;
-    if (hasOn) {
-      resp += "{\"success\":{\"/lights/" + String(id) + "/state/on\":" +
-              (dev.on ? "true" : "false") + "}}";
+    auto pushField = [&](const String& entry) {
+      if (!first) resp += ',';
+      resp += entry;
       first = false;
+    };
+    if (hasOn) {
+      pushField("{\"success\":{\"/lights/" + String(id) + "/state/on\":" +
+                (dev.on ? "true" : "false") + "}}");
     }
     if (hasBri) {
-      if (!first) resp += ',';
-      resp += "{\"success\":{\"/lights/" + String(id) + "/state/bri\":" +
-              String((unsigned)dev.bri) + "}}";
+      pushField("{\"success\":{\"/lights/" + String(id) + "/state/bri\":" +
+                String((unsigned)dev.bri) + "}}");
     }
-    if (resp == "[") {
-      resp += "{\"success\":{\"/lights/" + String(id) + "/state/on\":" +
-              (dev.on ? "true" : "false") + "}}";
+    if (hasTrans) {
+      pushField("{\"success\":{\"/lights/" + String(id) +
+                "/state/transitiontime\":" + String(wantTrans) + "}}");
+    }
+    if (first) {
+      pushField("{\"success\":{\"/lights/" + String(id) + "/state/on\":" +
+                (dev.on ? "true" : "false") + "}}");
     }
     resp += "]";
-    req->send(200, "application/json", resp);
+    sendJson(200, resp);
     return;
   }
 
-  req->send(404, "application/json", "{\"error\":\"unsupported Hue route\"}");
+  sendJson(404, "{\"error\":\"unsupported Hue route\"}");
 }
 
 void AlexaBridge::attachRoutes(AsyncWebServer& server) {
@@ -460,9 +703,14 @@ void AlexaBridge::attachRoutes(AsyncWebServer& server) {
             [this](AsyncWebServerRequest* req) { handleHueApi(req); },
             nullptr,
             [this](AsyncWebServerRequest*, uint8_t* data, size_t len,
-                   size_t, size_t) {
-              bodyLen_ = len < sizeof(bodyBuf_) - 1 ? len : sizeof(bodyBuf_) - 1;
-              memcpy(bodyBuf_, data, bodyLen_);
-              bodyBuf_[bodyLen_] = 0;
+                   size_t index, size_t) {
+              if (index == 0) bodyLen_ = 0;
+              if (bodyLen_ < sizeof(bodyBuf_) - 1) {
+                size_t avail = (sizeof(bodyBuf_) - 1) - bodyLen_;
+                size_t take = len < avail ? len : avail;
+                memcpy(bodyBuf_ + bodyLen_, data, take);
+                bodyLen_ += take;
+                bodyBuf_[bodyLen_] = 0;
+              }
             });
 }

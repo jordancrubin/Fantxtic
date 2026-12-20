@@ -74,6 +74,7 @@ struct RadioStatus {
   double drateKb;
   uint8_t modulation;     // 0=OOK, 1=2-FSK, 2=GFSK
   double deviationKhz;    // FSK deviation in kHz
+  int8_t txPower;         // TX output power in dBm (-30..+10)
   int signalCount;
   uint8_t sweepCont;      // 1 while a continuous sweep is running
   bool mqttEnabled;
@@ -131,6 +132,15 @@ extern RateScanStatus g_rateScan;
 extern Cc1101Radio::RfDebug g_rfDebug;
 extern Cc1101Radio::RawRx g_rawRx;
 
+// Direct GitHub Release OTA download/flash progress (guarded by g_statusMutex).
+struct GithubOtaStatus {
+  uint8_t state;      // 0=idle, 1=running, 2=done(rebooting), 3=error
+  uint8_t pct;        // 0..100
+  uint32_t written;   // bytes written so far
+  uint32_t total;     // Content-Length (0 if unknown)
+  char msg[64];
+};
+
 // Thread-safe helpers (callable from the web task).
 bool enqueueCommand(uint8_t cmd, const char* name = "", uint8_t repeats = 0,
                     double sweepStart = 0, double sweepEnd = 0,
@@ -138,5 +148,7 @@ bool enqueueCommand(uint8_t cmd, const char* name = "", uint8_t repeats = 0,
                     double deviationKhz = 0, const char* room = "",
                     const char* appliance = "");
 void readStatus(RadioStatus& out);
+void readGithubOta(GithubOtaStatus& out);
+bool startGithubOta(const char* url, char* errOut, size_t errSize);
 void scheduleReboot(uint32_t delayMs = 600);
 void scheduleFactoryReset(uint32_t delayMs = 600);

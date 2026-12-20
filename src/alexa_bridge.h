@@ -15,27 +15,33 @@ https://www.youtube.com/@rubin-tech
 //
 // No cloud, no Alexa skill, and no Home Assistant required: an Amazon Echo on
 // the same Wi-Fi discovers Fantxtic over SSDP (UDP 239.255.255.250:1900) and
-// controls each room's Fan (ON/OFF + brightness mapped to Low/Med/High) and
-// Light (ON/OFF) directly over the existing port-80 AsyncWebServer.
-//
-// Exposed virtual devices (derived automatically from SignalStore rooms):
-//   - "<Room> Fan"   (if room has fan power / fan low / fan med / fan high)
-//                    ON/OFF + 1-33% => fan low, 34-66% => fan med, 67-100% => fan high
-//   - "<Room> Light" (if room has light power)
-//                    ON/OFF => light power
+// controls devices directly over the existing port-80 AsyncWebServer:
+//   - "<Room> Fan"       (3-speed Low/Med/High or 6-speed Fan 1..6 via brightness)
+//   - "<Room> Light"     (On/Off + optional Light Higher/Lower dimming)
+//   - "<Room> <Button>"  (every additional button such as Fan Reverse, Light
+//                         Higher/Lower, outlets, blinds, fireplaces, etc.)
 class AlexaBridge {
 public:
-  struct Device {
-    uint8_t id;                   // 1-based Hue light ID
-    char name[40];                // e.g. "Lab Fan", "Lab Light"
-    char room[SIG_MAX_ROOM + 1];  // e.g. "Lab"
-    bool isFan;                   // true = Fan (dimmable speeds), false = Light
-    bool on;
-    uint8_t bri;                  // 1..254 (for Fan: ~84=low, ~168=med, 254=high)
-    uint32_t lastAlexaMs;         // debounce guard against self-toggle from notifySignalSent
+  enum DevKind : uint8_t {
+    DEV_FAN    = 0,
+    DEV_LIGHT  = 1,
+    DEV_BUTTON = 2,
   };
 
-  static const size_t MAX_DEVICES = SIG_MAX_ROOMS * 2;
+  struct Device {
+    uint8_t id;                      // 1-based Hue light ID
+    char name[48];                   // e.g. "Lab Fan", "Dining Room Fan Reverse"
+    char room[SIG_MAX_ROOM + 1];     // e.g. "Lab"
+    char signal[SIG_MAX_NAME + 1];   // exact signal name for DEV_BUTTON
+    uint8_t kind;                    // DevKind (DEV_FAN / DEV_LIGHT / DEV_BUTTON)
+    uint8_t fanSpeeds;               // 0, 3 (Low/Med/High), or 6 (Fan 1..6)
+    uint16_t uidHash;                // stable uniqueid hash across list changes
+    bool on;
+    uint8_t bri;                     // 1..254
+    uint32_t lastAlexaMs;            // debounce guard against self-toggle
+  };
+
+  static const size_t MAX_DEVICES = 48;
 
   static bool loadEnabled();
   static bool saveEnabled(bool en);
@@ -45,8 +51,7 @@ public:
   bool enabled() const { return enabled_; }
   bool ssdpRunning() const { return ssdpOk_; }
 
-  // Rebuild device list from SignalStore (preserves on/bri state for existing
-  // rooms). Safe to call from web or loop task (guarded internally).
+  // Rebuild device list from SignalStore (preserves on/bri/lastAlexaMs state).
   void refreshDevices();
   size_t listDevices(Device* out, size_t max) const;
 
@@ -63,10 +68,13 @@ private:
   void handleDescriptionXml(AsyncWebServerRequest* req);
   void handleHueApi(AsyncWebServerRequest* req);
   String buildLightJson(const Device& d) const;
+  String buildConfigJson() const;
   String bridgeId() const;
   String macHexLower() const;
   bool findSignalCI(const char* room, const char* targetName,
                     char* outExact, size_t outSize) const;
+  bool findAnySignalCI(const char* room, const char* const* names, size_t count,
+                       char* outExact, size_t outSize) const;
 
   SignalStore* store_ = nullptr;
   AsyncUDP udp_;

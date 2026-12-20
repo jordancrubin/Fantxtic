@@ -75,7 +75,7 @@ public:
   void showMessage(const char* line1, const char* line2);
   // RSSI spectrum graph; holds the screen for 15 s before normal pages resume.
   void showSweep(const int8_t* bins, int n, double startMhz, double stepMhz,
-                 int peakIdx);
+                 int peakIdx, double peakMhzOverride = 0.0);
 
 private:
   TDisplay tft_;

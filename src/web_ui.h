@@ -19,7 +19,9 @@ https://www.youtube.com/@rubin-tech
 //   GET    /api/v1/appliances       list appliances (with stored RF profiles)
 //   POST   /api/v1/appliances       {"room","name","freq"?,"drate"?,"mod"?,"dev"?}
 //   POST   /api/v1/appliances/select {"room","name"} -> tune radio to appliance
-//   DELETE /api/v1/appliances?room=&name= delete appliance (and its signals)
+//   POST   /api/v1/appliances/update {"room","name","newName","freq","drate","mod","dev","txPower"}
+//   POST   /api/v1/appliances/rename {"room","name","newName"} -> rename in place
+//   DELETE /api/v1/appliances?room=&name= delete appliance (confirm=1 if non-empty)
 //   GET    /api/v1/signals          list rooms + appliances + stored signals
 //   POST   /api/v1/signals          import {"name","room"?,"data":"<hex>","repeats"}
 //   POST   /api/v1/signals/repeats  {"name","room"?,"repeats"} -> update repeats
@@ -43,6 +45,7 @@ https://www.youtube.com/@rubin-tech
 //   POST   /api/v1/rxraw            queue 5 s ungated raw-RX accumulation test
 //   GET    /api/v1/rxraw            last raw-RX result as JSON
 //   POST   /api/v1/ota              multipart .bin firmware upload (web OTA)
+//   POST   /api/v1/ota/github       {"url"} -> pull & flash directly from GitHub Release
 //   GET    /api/v1/mqtt             MQTT settings + live connection state
 //   POST   /api/v1/mqtt             save MQTT settings & reconnect
 //   POST   /api/v1/mqtt/republish   re-publish Home Assistant discovery configs
@@ -90,6 +93,8 @@ private:
   void handleAppliancesGet(AsyncWebServerRequest* req);
   void handleApplianceSave(AsyncWebServerRequest* req);
   void handleApplianceSelect(AsyncWebServerRequest* req);
+  void handleApplianceUpdate(AsyncWebServerRequest* req);
+  void handleApplianceRename(AsyncWebServerRequest* req);
   void handleApplianceDelete(AsyncWebServerRequest* req);
   void handleSignalsGet(AsyncWebServerRequest* req);
   void handleSignalImport(AsyncWebServerRequest* req);
@@ -116,6 +121,7 @@ private:
   void handleRxRawPost(AsyncWebServerRequest* req);
   void handleRxRawGet(AsyncWebServerRequest* req);
   void handleOtaDone(AsyncWebServerRequest* req);
+  void handleOtaGithub(AsyncWebServerRequest* req);
   void handleOtaUpload(AsyncWebServerRequest* req, const String& filename,
                        size_t index, uint8_t* data, size_t len, bool final);
   void handleMqttGet(AsyncWebServerRequest* req);
