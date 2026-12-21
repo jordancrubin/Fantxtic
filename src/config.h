@@ -7,7 +7,7 @@ https://www.youtube.com/@rubin-tech
 #pragma once
 #include <Arduino.h>
 
-#define FW_VERSION "1.2"
+#define FW_VERSION "1.2.1"
 
 // ---------------------------------------------------------------------------
 // Wi-Fi provisioning

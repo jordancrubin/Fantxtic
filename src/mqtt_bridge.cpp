@@ -123,6 +123,7 @@ void MqttBridge::reload() {
   loadConfig(cfg_);
   lastReconnectMs_ = 0;
   discoveryDirty_ = true;
+  publishedTopics_.clear();
   if (enabled()) {
     mqtt_.setServer(cfg_.host, cfg_.port);
     Serial.printf("[mqtt] configured: %s:%u base=%s ha=%s\n",
@@ -189,14 +190,34 @@ void MqttBridge::ensureConnected() {
   discoveryDirty_ = true;
 }
 
-String MqttBridge::deviceJson() const {
+String MqttBridge::jsonEscape(const char* in) {
+  String out;
+  if (!in) return out;
+  out.reserve(strlen(in) + 4);
+  for (const char* p = in; *p; p++) {
+    if (*p == '"' || *p == '\\') {
+      out += '\\';
+    }
+    out += *p;
+  }
+  return out;
+}
+
+String MqttBridge::roomDeviceJson(const char* room, const char* rSlug) const {
   String mac = WiFi.macAddress();
   mac.replace(":", "");
   mac.toLowerCase();
   String ip = WiFi.localIP().toString();
+  String safeRoom = jsonEscape(room);
   String d = "{\"ids\":[\"fantxtic_";
   d += mac;
-  d += "\"],\"name\":\"Fantxtic RF Bridge\",\"mf\":\"Fantxtic\",\"mdl\":\"ESP32 CC1101\",\"sw\":\"";
+  d += "_";
+  d += rSlug;
+  d += "\"],\"name\":\"";
+  d += safeRoom;
+  d += "\",\"sa\":\"";
+  d += safeRoom;
+  d += "\",\"mf\":\"Fantxtic\",\"mdl\":\"ESP32 CC1101\",\"sw\":\"";
   d += FW_VERSION;
   d += "\",\"cu\":\"http://";
   d += ip;
@@ -207,18 +228,20 @@ String MqttBridge::deviceJson() const {
 void MqttBridge::publishDiscovery() {
   if (!mqtt_.connected() || !store_) return;
 
-  String dev = deviceJson();
   String base = cfg_.baseTopic;
   String ha = cfg_.haPrefix;
   String avail = base + "/status";
+  std::vector<String> activeTopics;
 
   char rooms[SIG_MAX_ROOMS][SIG_MAX_ROOM + 1];
   int nr = store_->listRooms(rooms, SIG_MAX_ROOMS);
 
-  // 1) Smart Room Entities (Fan + Light) — ideal for Home Assistant & Alexa!
+  // 1) Smart Room Entities (Fan + Light) — one HA device per room so entities
+  //    show as "<Room> Fan" / "<Room> Light" without a bridge name prefix.
   for (int r = 0; r < nr; r++) {
     char rSlug[24];
     slugify(rooms[r], rSlug, sizeof(rSlug));
+    String dev = roomDeviceJson(rooms[r], rSlug);
 
     char tmp[SIG_MAX_NAME + 1];
     bool hasFanPwr  = findSignalCI(rooms[r], "fan power", tmp, sizeof(tmp));
@@ -237,7 +260,7 @@ void MqttBridge::publishDiscovery() {
     if (hasFanPwr || hasFanLow || hasFanMed || hasFanHigh || has6Spd) {
       String topic = ha + "/fan/fantxtic_" + rSlug + "_fan/config";
       String p = "{";
-      p += "\"name\":\"" + String(rooms[r]) + " Fan\",";
+      p += "\"name\":\"Fan\",";
       p += "\"uniq_id\":\"fantxtic_" + String(rSlug) + "_fan\",";
       p += "\"avty_t\":\"" + avail + "\",";
       p += "\"cmd_t\":\"" + base + "/" + rSlug + "/fan/set\",";
@@ -250,12 +273,13 @@ void MqttBridge::publishDiscovery() {
       }
       p += "\"dev\":" + dev + "}";
       mqtt_.publish(topic.c_str(), p.c_str(), true);
+      activeTopics.push_back(topic);
     }
 
     if (hasLight) {
       String topic = ha + "/light/fantxtic_" + rSlug + "_light/config";
       String p = "{";
-      p += "\"name\":\"" + String(rooms[r]) + " Light\",";
+      p += "\"name\":\"Light\",";
       p += "\"uniq_id\":\"fantxtic_" + String(rSlug) + "_light\",";
       p += "\"avty_t\":\"" + avail + "\",";
       p += "\"cmd_t\":\"" + base + "/" + rSlug + "/light/set\",";
@@ -263,6 +287,7 @@ void MqttBridge::publishDiscovery() {
       p += "\"opt\":true,";
       p += "\"dev\":" + dev + "}";
       mqtt_.publish(topic.c_str(), p.c_str(), true);
+      activeTopics.push_back(topic);
     }
   }
 
@@ -273,17 +298,38 @@ void MqttBridge::publishDiscovery() {
     char rSlug[24], nSlug[24];
     slugify(infos[i].room, rSlug, sizeof(rSlug));
     slugify(infos[i].name, nSlug, sizeof(nSlug));
+    String dev = roomDeviceJson(infos[i].room, rSlug);
 
     String topic = ha + "/button/fantxtic_" + rSlug + "_" + nSlug + "/config";
     String p = "{";
-    p += "\"name\":\"" + String(infos[i].room) + " " + String(infos[i].name) + "\",";
+    p += "\"name\":\"" + jsonEscape(infos[i].name) + "\",";
     p += "\"uniq_id\":\"fantxtic_" + String(rSlug) + "_" + String(nSlug) + "\",";
     p += "\"avty_t\":\"" + avail + "\",";
     p += "\"cmd_t\":\"" + base + "/" + rSlug + "/" + nSlug + "/press\",";
     p += "\"dev\":" + dev + "}";
     mqtt_.publish(topic.c_str(), p.c_str(), true);
+    activeTopics.push_back(topic);
   }
-  Serial.printf("[mqtt] published HA discovery (%d rooms, %d signals)\n", nr, ns);
+
+  // 3) Clear retained discovery topics for any signals/rooms deleted or renamed.
+  int cleared = 0;
+  for (const auto& oldTopic : publishedTopics_) {
+    bool stillActive = false;
+    for (const auto& cur : activeTopics) {
+      if (cur == oldTopic) {
+        stillActive = true;
+        break;
+      }
+    }
+    if (!stillActive) {
+      mqtt_.publish(oldTopic.c_str(), "", true);
+      Serial.printf("[mqtt] cleared stale discovery %s\n", oldTopic.c_str());
+      cleared++;
+    }
+  }
+  publishedTopics_ = std::move(activeTopics);
+  Serial.printf("[mqtt] published HA discovery (%d rooms, %d signals, %d cleared)\n",
+                nr, ns, cleared);
 }
 
 void MqttBridge::notifySignalSent(const char* room, const char* name) {

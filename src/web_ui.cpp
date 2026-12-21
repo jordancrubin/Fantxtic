@@ -322,7 +322,7 @@ label{font-size:.9em;color:#c3cad4}
 </div>
 
 <div id="log"></div>
-<footer class="ftr">v1.2 · <a href="https://www.youtube.com/@rubin-tech" target="_blank" rel="noopener">Rubintech 2026</a></footer>
+<footer class="ftr">v1.2.1 · <a href="https://www.youtube.com/@rubin-tech" target="_blank" rel="noopener">Rubintech 2026</a></footer>
 
 <div class="modal-bg" id="sigModal" onclick="if(event.target===this)closeInspect()">
  <div class="modal">
@@ -1095,7 +1095,7 @@ async function refresh(){
   syncApplianceControls();
   if(d.ota&&d.ota.slot){
    if(d.ota.version)currentFwVer=d.ota.version;
-   document.getElementById('otaInfo').innerText='Running v'+(d.ota.version||'1.2')+' (slot '+d.ota.slot+') · built '+d.ota.built+' — upload firmware.bin to flash over Wi-Fi.';
+   document.getElementById('otaInfo').innerText='Running v'+(d.ota.version||'1.2.1')+' (slot '+d.ota.slot+') · built '+d.ota.built+' — upload firmware.bin to flash over Wi-Fi.';
   }
   if(d.ghOta&&d.ghOta.state){
    updateGhOtaUi(d.ghOta);
@@ -1558,7 +1558,7 @@ function sweepCustom(){
        parseFloat(document.getElementById('swEnd').value),
        parseFloat(document.getElementById('swStep').value));
 }
-let currentFwVer='1.2';
+let currentFwVer='1.2.1';
 let updAutoChecked=false;
 let latestOtaUrl='';
 let latestOtaTag='';

@@ -8,6 +8,7 @@ https://www.youtube.com/@rubin-tech
 #include <Arduino.h>
 #include <WiFi.h>
 #include <PubSubClient.h>
+#include <vector>
 #include "signal_store.h"
 
 struct MqttConfig {
@@ -60,7 +61,8 @@ private:
   bool findSignalCI(const char* room, const char* targetName,
                     char* outExactName, size_t outSize) const;
   static void slugify(const char* in, char* out, size_t outSize);
-  String deviceJson() const;
+  static String jsonEscape(const char* in);
+  String roomDeviceJson(const char* room, const char* rSlug) const;
 
   SignalStore* store_ = nullptr;
   WiFiClient net_;
@@ -69,6 +71,7 @@ private:
   uint32_t lastReconnectMs_ = 0;
   int lastState_ = -1;
   bool discoveryDirty_ = false;
+  std::vector<String> publishedTopics_;
 
   // Per-room optimistic state cache (indexed by room list order).
   struct RoomState {
